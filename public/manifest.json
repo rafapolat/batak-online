@@ -1,0 +1,26 @@
+{
+  "name": "Batak — Canlı Çok Oyunculu",
+  "short_name": "Batak",
+  "description": "3'lü Gömmeli ve 4'lü İhaleli canlı çok oyunculu Batak kart oyunu.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#071814",
+  "theme_color": "#071814",
+  "lang": "tr",
+  "icons": [
+    {
+      "src": "/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

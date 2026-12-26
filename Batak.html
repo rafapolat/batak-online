@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Batak</title>
+<meta name="claude:search" content="Botlara karşı oynanan mobil Batak kart oyunu. 3’lü gömmeli ve 4’lü ihaleli mod, ihale, koz seçimi ve yazboz içerir. Koyu yeşil çuha masa görünümü.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&family=Libre+Caslon+Text:wght@700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/htm@3.1.1/dist/htm.umd.js"></script>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--w:min(58px,15vw)}
+html,body,#root{height:100%;margin:0}
+body{background:#071814;color:#eef3f0;font-family:Figtree,system-ui,sans-serif;user-select:none;-webkit-user-select:none;overflow:hidden}
+.felt{background:radial-gradient(ellipse at 50% 42%,#1d5040 0,#123a2f 45%,#071814 100%)}
+.glass{background:rgba(5,18,15,.55);border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.go{background:#f4f6f3;color:#0d2a22;font-weight:800}
+button:disabled{opacity:.35}
+.card{width:var(--w);height:calc(var(--w)*1.45);border-radius:7px;background:linear-gradient(160deg,#fff,#f4f4f0);color:#1c2428;position:relative;flex:none;box-shadow:0 1px 1px #0006,0 5px 12px #0007}
+.card.red{color:#b4232d}
+.card i{position:absolute;left:4px;top:3px;font:700 17px/1 'Libre Caslon Text',serif;text-align:center;letter-spacing:-1px}
+.card i small{display:block;font-size:14px}
+.card b{position:absolute;right:6px;bottom:5px;font-size:27px;font-weight:400;line-height:1}
+.back{background:repeating-linear-gradient(45deg,#24433c 0 3px,#1a332e 3px 6px);border:3px solid #eceee9}
+.hand{transition:transform .18s,filter .18s;touch-action:none;margin-left:-14px}
+.hand:first-child{margin-left:0}
+.fly{animation:fly .35s cubic-bezier(.2,.8,.3,1) both}
+@keyframes fly{from{transform:translate(var(--fx),var(--fy)) rotate(12deg);opacity:0}}
+@media(prefers-reduced-motion:reduce){.fly{animation:none}.hand{transition:none}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+const {useState,useReducer,useEffect,useRef}=React, html=htm.bind(React.createElement);
+const SUIT=['♠','♥','♣','♦'].map(s=>s+'\uFE0E'), NAME=['Maça','Kupa','Sinek','Karo'], RANK={11:'J',12:'Q',13:'K',14:'A'};
+const red=s=>s%2===1, sort=h=>[...h].sort((a,b)=>a.s-b.s||b.r-a.r);
+const PLAYERS={3:['Sen','Ayşe','Mehmet'],4:['Sen','Ayşe','Kerem','Mehmet']};
+const minBid=n=>n===3?7:5, maxBid=n=>n===3?16:13;
+
+/* ---------- KURALLAR (saf fonksiyonlar) ---------- */
+function deal(n,round,history){
+  const d=[];for(let s=0;s<4;s++)for(let r=2;r<=14;r++)d.push({s,r,id:s*100+r});
+  for(let i=51;i;i--){const j=Math.random()*(i+1)|0;[d[i],d[j]]=[d[j],d[i]];}
+  const k=n===3?16:13;
+  return {n,round,history,phase:'bid',turn:round%n,hands:[...Array(n)].map((_,i)=>sort(d.slice(i*k,i*k+k))),
+    kitty:d.slice(n*k),buried:[],passed:[],bids:{},high:0,bidder:null,trump:null,trick:[],won:Array(n).fill(0),broken:false};
+}
+const beats=(a,b,t)=>a.s===b.s?a.r>b.r:a.s===t;
+const best=(trick,t)=>trick.reduce((w,x)=>beats(x.c,w.c,t)?x:w);
+function legal(g,p){
+  const h=g.hands[p], t=g.trump;
+  if(!g.trick.length){const x=h.filter(c=>c.s!==t);return !g.broken&&x.length?x:h;}
+  const lead=g.trick[0].c.s, top=best(g.trick,t).c, same=h.filter(c=>c.s===lead);
+  if(same.length){const up=top.s===lead?same.filter(c=>c.r>top.r):[];return up.length?up:same;}
+  const tr=h.filter(c=>c.s===t);
+  if(!tr.length)return h;
+  const up=top.s===t?tr.filter(c=>c.r>top.r):[];
+  return up.length?up:tr;
+}
+function score(g){
+  return g.won.map((w,i)=>{
+    const bad=i===g.bidder?w<g.high:w<(g.n===3?2:1);
+    return bad?-g.high*10:w*10;
+  });
+}
+/* Tüm hamleler buradan geçer: multiplayer için bu aksiyonları yayınlayın. */
+function reduce(g,a){
+  if(a.type==='start')return deal(a.n,a.round,a.history);
+  if(a.type==='lobby')return null;
+  if(a.type==='placeBid'){
+    if(g.phase!=='bid'||a.p!==g.turn)return g;
+    const passed=a.v?g.passed:[...g.passed,a.p], bids={...g.bids,[a.p]:a.v||'Pas'};
+    const high=a.v||g.high, bidder=a.v?a.p:g.bidder;
+    if(a.v===maxBid(g.n)||passed.length===g.n-1){
+      const w=a.v===maxBid(g.n)?a.p:[...Array(g.n).keys()].find(i=>!passed.includes(i));
+      return {...g,passed,bids,high:high||minBid(g.n),bidder:w,turn:w,phase:'trump'};
+    }
+    let t=(a.p+1)%g.n;while(passed.includes(t))t=(t+1)%g.n;
+    return {...g,passed,bids,high,bidder,turn:t};
+  }
+  if(a.type==='selectTrump'&&g.phase==='trump')return {...g,trump:a.s,phase:g.n===3?'bury':'play'};
+  if(a.type==='buryCards'&&g.phase==='bury'&&a.ids.length===4){
+    const hands=g.hands.map((h,i)=>i===g.bidder?h.filter(c=>!a.ids.includes(c.id)):h);
+    return {...g,hands,buried:g.hands[g.bidder].filter(c=>a.ids.includes(c.id)),phase:'reveal'};
+  }
+  if(a.type==='takeKitty'&&g.phase==='reveal')
+    return {...g,hands:g.hands.map((h,i)=>i===g.bidder?sort([...h,...g.kitty]):h),phase:'play'};
+  if(a.type==='playCard'){
+    if(g.phase!=='play'||a.p!==g.turn||g.trick.length===g.n)return g;
+    const c=legal(g,a.p).find(x=>x.id===a.id);if(!c)return g;
+    return {...g,hands:g.hands.map((h,i)=>i===a.p?h.filter(x=>x!==c):h),trick:[...g.trick,{p:a.p,c}],
+      broken:g.broken||c.s===g.trump,turn:(a.p+1)%g.n};
+  }
+  if(a.type==='collect'&&g.trick.length===g.n){
+    const p=best(g.trick,g.trump).p, won=g.won.map((w,i)=>w+(i===p));
+    const n={...g,won,trick:[],turn:p};
+    return g.hands[0].length?n:{...n,phase:'done',history:[...g.history,score(n)]};
+  }
+  return g;
+}
+
+/* ---------- BOTLAR (yalnızca kendi elini görür) ---------- */
+const suitLen=(h,s)=>h.filter(c=>c.s===s).length;
+const bestSuit=h=>[0,1,2,3].map(s=>[s,h.filter(c=>c.s===s).reduce((v,c)=>v+10+Math.max(0,c.r-9),0)]).sort((a,b)=>b[1]-a[1])[0][0];
+function bot(g){
+  const p=g.turn,h=g.hands[p],t=g.trump;
+  if(g.phase==='bid'){
+    const tr=bestSuit(h);
+    let e=Math.max(0,suitLen(h,tr)-3)*.9+(g.n===3?1.8:.5);
+    h.forEach(c=>{const l=suitLen(h,c.s);e+=c.r===14?1:c.r===13&&l>1?.7:c.r===12&&l>2?.4:0;});
+    const next=g.high?g.high+1:minBid(g.n);
+    return {type:'placeBid',p,v:next<=Math.floor(e)?next:0};
+  }
+  if(g.phase==='trump')return {type:'selectTrump',s:bestSuit(h)};
+  if(g.phase==='bury'){
+    const v=c=>c.r+suitLen(h,c.s)*2+(c.s===t?100:0)+(c.r===14?50:0);
+    return {type:'buryCards',ids:[...h].sort((a,b)=>v(a)-v(b)).slice(0,4).map(c=>c.id)};
+  }
+  const cost=c=>c.r+(c.s===t?20:0), L=legal(g,p).sort((a,b)=>cost(a)-cost(b));
+  let c=L[0];
+  if(!g.trick.length)c=L.find(x=>x.r===14&&x.s!==t)||L[0];
+  else{const top=best(g.trick,t).c, w=L.filter(x=>beats(x,top,t));
+    if(w.length)c=g.trick.length===g.n-1?w[0]:w[w.length-1];}
+  return {type:'playCard',p,id:c.id};
+}
+
+/* ---------- ARAYÜZ ---------- */
+const Card=({c,className='',...p})=>html`<div className=${`card ${red(c.s)?'red':''} ${className}`} aria-label=${NAME[c.s]+' '+(RANK[c.r]||c.r)} ...${p}><i>${RANK[c.r]||c.r}<small>${SUIT[c.s]}</small></i><b>${SUIT[c.s]}</b></div>`;
+const Sheet=({children})=>html`<div className="glass rounded-2xl p-4 text-center w-[88%] z-30">${children}</div>`;
+const FROM={3:[[0,160],[-160,-100],[160,-100]],4:[[0,160],[-180,0],[0,-160],[180,0]]};
+const SPOT={3:[[0,48],[-52,-30],[52,-30]],4:[[0,62],[-70,0],[0,-62],[70,0]]};
+
+function App(){
+  const [g,dispatch]=useReducer(reduce,null);
+  const [sel,setSel]=useState([]),[board,setBoard]=useState(false),[say,setSay]=useState({});
+  const [last,setLast]=useState([]);
+  const startY=useRef(0);
+  const actions={
+    placeBid:(p,v)=>dispatch({type:'placeBid',p,v}), selectTrump:s=>dispatch({type:'selectTrump',s}),
+    buryCards:ids=>{dispatch({type:'buryCards',ids});setSel([]);},
+    playCard:(p,id)=>{dispatch({type:'playCard',p,id});setSel([]);}
+  };
+  useEffect(()=>{
+    if(!g)return;
+    let f,ms=750;
+    if(g.trick.length===g.n){f=()=>dispatch({type:'collect'});ms=1200;}
+    else if(g.phase==='reveal'){f=()=>dispatch({type:'takeKitty'});ms=2500;}
+    else if(['bid','trump','bury','play'].includes(g.phase)&&g.turn!==0)f=()=>dispatch(bot(g));
+    if(!f)return;const t=setTimeout(f,ms);return()=>clearTimeout(t);
+  },[g]);
+  const speak=(p,text)=>{setSay(s=>({...s,[p]:text}));setTimeout(()=>setSay(s=>({...s,[p]:null})),2200);};
+  const taunt=text=>{speak(0,text);setTimeout(()=>speak(1+(Math.random()*(g.n-1)|0),['Göreceğiz','Acelen ne?','Sen kendine bak'][Math.random()*3|0]),900);};
+  const start=n=>{setSel([]);setLast([]);dispatch({type:'start',n,round:0,history:[]});};
+
+  if(!g)return html`<main className="felt h-full flex flex-col justify-center gap-3 px-8">
+    <h1 className="text-6xl mb-1" style=${{fontFamily:'Libre Caslon Text'}}>Batak</h1>
+    <p className="opacity-70 mb-5">Masayı seç, botlar hazır.</p>
+    <button className="go rounded-xl py-4" onClick=${()=>start(3)}>3’lü gömmeli oyna</button>
+    <button className="glass rounded-xl py-4 font-semibold" onClick=${()=>start(4)}>4’lü ihaleli oyna</button>
+  </main>`;
+
+  const n=g.n, me=g.hands[0], mine=g.turn===0, names=PLAYERS[n];
+  const ok=g.phase==='play'&&mine&&g.trick.length<n?legal(g,0).map(c=>c.id):[];
+  const burying=g.phase==='bury'&&mine;
+  const tap=c=>{
+    if(burying)setSel(s=>s.includes(c.id)?s.filter(x=>x!==c.id):s.length<4?[...s,c.id]:s);
+    else if(ok.includes(c.id))sel[0]===c.id?actions.playCard(0,c.id):setSel([c.id]);
+  };
+  const badge=i=>g.phase==='bid'?(g.bids[i]||'…'):i===g.bidder?`${g.won[i]}/${g.high}`:`${g.won[i]} el`;
+  const total=i=>g.history.reduce((a,r)=>a+r[i],0);
+  const half=Math.ceil(me.length/2), rows=me.length>8?[me.slice(0,half),me.slice(half)]:[me];
+  const seats=n===3?[1,2]:[1,2,3];
+
+  return html`<main className="felt h-full max-w-md mx-auto flex flex-col relative overflow-hidden">
+    <header className="flex justify-between items-center p-2 text-sm">
+      <button className="glass rounded-lg px-3 py-2" onClick=${()=>dispatch({type:'lobby'})}>Lobi</button>
+      <span className="opacity-70">El ${g.round+1}</span>
+      <button className="glass rounded-lg px-3 py-2" onClick=${()=>setBoard(true)}>Yazboz</button>
+    </header>
+
+    <div className="flex justify-between px-2 gap-2">${seats.map(i=>html`
+      <div key=${i} className=${`glass rounded-xl p-2 w-28 relative ${g.turn===i?'!border-white':''}`}>
+        <div className="flex items-center gap-2"><span className="w-7 h-7 rounded-full bg-white/15 grid place-items-center font-semibold">${names[i][0]}</span>
+          <span className="text-xs leading-tight">${names[i]}<br/><strong>${badge(i)}</strong></span></div>
+        <div className="flex justify-center mt-1">${g.hands[i].map(c=>html`<span key=${c.id} className="w-2 h-5 -ml-[3px] rounded-sm back !border"/>`)}</div>
+        ${say[i]&&html`<div className="go absolute top-full left-1 mt-1 rounded-lg px-2 py-1 text-xs z-40 whitespace-nowrap">${say[i]}</div>`}
+      </div>`)}
+    </div>
+
+    <section className="flex-1 min-h-0 relative flex items-center justify-center">
+      ${g.trump!==null&&html`<div className="glass absolute top-1 rounded-full px-3 py-1 text-xs whitespace-nowrap">Koz ${SUIT[g.trump]} ${NAME[g.trump]}, ihale ${g.high} (${names[g.bidder]})</div>`}
+      ${g.trick.map(({p,c})=>html`<div key=${c.id} className="absolute" style=${{transform:`translate(${SPOT[n][p][0]}px,${SPOT[n][p][1]}px)`}}>
+        <${Card} c=${c} className="fly" style=${{'--fx':FROM[n][p][0]+'px','--fy':FROM[n][p][1]+'px'}}/></div>`)}
+
+      ${g.phase==='bid'&&(mine?html`<${Sheet}><p className="font-semibold mb-2">${g.high?`En yüksek ihale ${g.high}`:'İhaleyi aç'}</p>
+        <div className="grid grid-cols-5 gap-1">${[...Array(maxBid(n)+1).keys()].slice(Math.max(minBid(n),g.high+1)).map(v=>html`<button key=${v} className="glass rounded-lg py-2 font-semibold" onClick=${()=>actions.placeBid(0,v)}>${v}</button>`)}</div>
+        <button className="go rounded-lg w-full py-2 mt-2" onClick=${()=>actions.placeBid(0,0)}>Pas</button><//>`
+        :html`<p className="glass rounded-full px-4 py-2 text-sm">${names[g.turn]} düşünüyor</p>`)}
+
+      ${g.phase==='trump'&&mine&&html`<${Sheet}><p className="font-semibold mb-2">Kozu seç</p>
+        <div className="grid grid-cols-4 gap-2">${[0,1,2,3].map(s=>html`<button key=${s} className=${`card !w-full ${red(s)?'red':''} text-3xl`} onClick=${()=>actions.selectTrump(s)}>${SUIT[s]}<span className="block text-xs">${NAME[s]}</span></button>`)}</div><//>`}
+
+      ${n===3&&['bid','trump','bury','reveal'].includes(g.phase)&&!(mine&&['bid','trump'].includes(g.phase))&&html`
+        <div className="absolute bottom-2 flex flex-col items-center gap-2">
+          <div className="flex gap-1">${g.kitty.map(c=>g.phase==='reveal'?html`<${Card} key=${c.id} c=${c} className="fly" style=${{'--fx':'0px','--fy':'-20px'}}/>`:html`<div key=${c.id} className="card back"/>`)}</div>
+          ${g.phase==='reveal'&&g.bidder===0&&html`<button className="go rounded-lg px-5 py-2" onClick=${()=>dispatch({type:'takeKitty'})}>Eline al</button>`}
+        </div>`}
+
+      ${g.phase==='done'&&html`<${Sheet}><p className="text-xl font-semibold mb-2">${g.won[g.bidder]>=g.high?'İhale tuttu':names[g.bidder]+' battı'}</p>
+        ${names.map((x,i)=>html`<p key=${x} className="flex justify-between"><span>${x} (${g.won[i]} el)</span><strong>${g.history.at(-1)[i]}</strong></p>`)}
+        <button className="go rounded-lg w-full py-3 mt-3" onClick=${()=>{setSel([]);dispatch({type:'start',n,round:g.round+1,history:g.history});}}>Yeni el dağıt</button><//>`}
+    </section>
+
+    <div className="flex justify-center gap-1 text-xs relative">${['Battın','Koz mu bitti?','Hızlı oyna'].map(t=>html`<button key=${t} className="glass rounded-full px-3 py-2" onClick=${()=>taunt(t)}>${t}</button>`)}
+      ${say[0]&&html`<div className="go absolute -top-8 rounded-lg px-3 py-1 z-40">${say[0]}</div>`}</div>
+    <p className="text-center text-sm py-1"><strong>Sen: ${badge(0)}</strong> <span className="opacity-70">${burying?`Gömülecek ${sel.length}/4`:ok.length?'Sıra sende':''}</span></p>
+    ${burying&&html`<button className="go mx-4 rounded-xl py-3" disabled=${sel.length!==4} onClick=${()=>actions.buryCards(sel)}>4 kartı gizlice göm</button>`}
+
+    <footer className="pt-6 pb-2">${rows.map((row,ri)=>html`<div key=${ri} className="flex justify-center relative" style=${{marginTop:ri?-18:0,zIndex:ri+1}}>
+      ${row.map((c,i)=>{
+        const d=i-(row.length-1)/2, up=sel.includes(c.id), can=ok.includes(c.id);
+        const dim=g.phase==='play'&&mine&&!can;
+        return html`<${Card} key=${c.id} c=${c} className="hand" role="button" tabIndex="0"
+          style=${{transform:`translateY(${d*d*.6-(up?22:can?8:0)}px) rotate(${d*1.6}deg)`,filter:dim?'brightness(.55)':'none',outline:up?'2px solid #9fe0c4':'none'}}
+          onPointerDown=${e=>startY.current=e.clientY}
+          onPointerUp=${e=>{if(!burying&&can&&startY.current-e.clientY>30)actions.playCard(0,c.id);else tap(c);}}
+          onKeyDown=${e=>e.key==='Enter'&&tap(c)}/>`;})}
+    </div>`)}</footer>
+
+    ${board&&html`<div className="absolute inset-0 bg-black/50 z-50 flex items-end" onClick=${()=>setBoard(false)}>
+      <div className="glass w-full rounded-t-2xl p-4 max-h-[60%] overflow-auto">
+        <h2 className="font-semibold mb-2">Yazboz</h2>
+        <table className="w-full text-center"><thead><tr>${names.map(x=>html`<th key=${x}>${x}</th>`)}</tr></thead>
+        <tbody>${g.history.map((r,k)=>html`<tr key=${k}>${r.map((v,i)=>html`<td key=${i}>${v}</td>`)}</tr>`)}
+          <tr className="border-t border-white/30 font-extrabold">${names.map((x,i)=>html`<td key=${x}>${total(i)}</td>`)}</tr></tbody></table>
+        <button className="go rounded-lg w-full py-2 mt-3">Kapat</button>
+      </div></div>`}
+  </main>`;
+}
+ReactDOM.createRoot(document.getElementById('root')).render(html`<${App}/>`);
+</script>
+</body>
+</html>
