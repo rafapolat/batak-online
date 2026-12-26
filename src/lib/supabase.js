@@ -4,40 +4,46 @@ const DEFAULT_SUPABASE_URL = 'https://okeuqzkglnfuznpkwkgn.supabase.co';
 const DEFAULT_SUPABASE_PUBLISHABLE_KEY =
   'sb_publishable_PnOiuFgRMUxlZ5MyCETBsw_ii69MvFC';
 
-const rawSupabaseUrl = (
-  import.meta.env.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL
-).trim();
+function resolveValidUrl(raw) {
+  const s = (raw || '').trim();
+  if (
+    !s ||
+    s.includes('PROJE_KODUNUZ') ||
+    s.startsWith('sb_') ||
+    !s.includes('supabase.co')
+  ) {
+    return DEFAULT_SUPABASE_URL;
+  }
+  const withProto = s.startsWith('http') ? s : `https://${s}`;
+  return withProto.replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
+}
 
-const supabaseUrl = rawSupabaseUrl
-  .replace(/\/rest\/v1\/?$/i, '')
-  .replace(/\/+$/, '');
+function resolveValidKey(raw) {
+  const k = (raw || '').trim();
+  if (!k || k.includes('...') || k.startsWith('http')) {
+    return DEFAULT_SUPABASE_PUBLISHABLE_KEY;
+  }
+  return k;
+}
 
-const supabaseAnonKey = (
-  import.meta.env.VITE_SUPABASE_ANON_KEY || DEFAULT_SUPABASE_PUBLISHABLE_KEY
-).trim();
+const supabaseUrl = resolveValidUrl(import.meta.env.VITE_SUPABASE_URL);
+const supabaseAnonKey = resolveValidKey(import.meta.env.VITE_SUPABASE_ANON_KEY);
 
-export const isSupabaseConfigured = Boolean(
-  supabaseUrl &&
-    supabaseAnonKey &&
-    supabaseUrl.startsWith('http') &&
-    !supabaseUrl.includes('PROJE_KODUNUZ')
-);
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
-export const supabase = isSupabaseConfigured
-  ? createClient(supabaseUrl, supabaseAnonKey, {
-      auth: {
-        persistSession: true,
-        autoRefreshToken: true,
-        detectSessionInUrl: true,
-        storageKey: 'batak_online_auth_v1',
-      },
-      realtime: {
-        params: {
-          eventsPerSecond: 15,
-        },
-      },
-    })
-  : null;
+export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+  auth: {
+    persistSession: true,
+    autoRefreshToken: true,
+    detectSessionInUrl: true,
+    storageKey: 'batak_online_auth_v1',
+  },
+  realtime: {
+    params: {
+      eventsPerSecond: 15,
+    },
+  },
+});
 
 export const AVATAR_COLORS = [
   '#245c4a',
