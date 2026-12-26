@@ -31,7 +31,7 @@ create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_raw_name text;
@@ -325,7 +325,7 @@ returns int
 language plpgsql
 volatile
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_bytes bytea;
@@ -357,7 +357,7 @@ returns jsonb[]
 language plpgsql
 volatile
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_deck jsonb[] := array[]::jsonb[];
@@ -575,7 +575,7 @@ create or replace function public.batak_deal_into_room(
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_cards jsonb[];
@@ -668,7 +668,7 @@ create or replace function public.batak_record_match_internal(p_room_id uuid)
 returns uuid
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_room public.rooms%rowtype;
@@ -836,7 +836,7 @@ create or replace function public.update_my_profile(
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_uid uuid := auth.uid();
@@ -898,7 +898,7 @@ create or replace function public.resolve_login_email(p_identifier text)
 returns text
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_clean text := trim(coalesce(p_identifier, ''));
@@ -924,7 +924,7 @@ create or replace function public.list_lobby_rooms()
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_uid uuid := auth.uid();
@@ -992,7 +992,7 @@ create or replace function public.get_my_room_state(p_room_id uuid)
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_uid uuid := auth.uid();
@@ -1098,7 +1098,7 @@ create or replace function public.heartbeat_room(p_room_id uuid)
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 begin
   if auth.uid() is null then return; end if;
@@ -1117,7 +1117,7 @@ create or replace function public.create_room(
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_uid uuid := auth.uid();
@@ -1173,7 +1173,7 @@ create or replace function public.join_room_by_code(p_code text)
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_uid uuid := auth.uid();
@@ -1257,7 +1257,7 @@ create or replace function public.toggle_bot_seat(p_room_id uuid, p_seat int)
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_uid uuid := auth.uid();
@@ -1295,7 +1295,7 @@ create or replace function public.switch_seat(p_room_id uuid, p_target_seat int)
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_uid uuid := auth.uid();
@@ -1347,7 +1347,7 @@ create or replace function public.start_game(p_room_id uuid)
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_uid uuid := auth.uid();
@@ -1389,7 +1389,7 @@ create or replace function public.batak_apply_no_face_for_seat(
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_room public.rooms%rowtype;
@@ -1408,9 +1408,9 @@ begin
 
   select * into v_secrets from public.room_secrets where room_id = p_room_id for update;
 
-  select coalesce(array_agg(x::int), array[]::int[])
+  select coalesce(array_agg(val::int order by ord), array[]::int[])
   into v_pending
-  from jsonb_array_elements_text(coalesce(v_secrets.no_face_seats, '[]'::jsonb)) x;
+  from jsonb_array_elements_text(coalesce(v_secrets.no_face_seats, '[]'::jsonb)) with ordinality as t(val, ord);
 
   if coalesce(array_length(v_pending, 1), 0) = 0 or v_pending[1] <> p_seat then
     raise exception 'Harfsiz el kararı sırası bu koltukta değil.';
@@ -1472,7 +1472,7 @@ create or replace function public.resolve_no_face(p_room_id uuid, p_cancel boole
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_uid uuid := auth.uid();
@@ -1499,7 +1499,7 @@ create or replace function public.batak_apply_bid_for_seat(
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_room public.rooms%rowtype;
@@ -1532,9 +1532,9 @@ begin
     raise exception 'İhale sırası bu koltukta değil.';
   end if;
 
-  select coalesce(array_agg(x::int), array[]::int[])
+  select coalesce(array_agg(val::int order by ord), array[]::int[])
   into v_passed
-  from jsonb_array_elements_text(coalesce(v_st->'passed', '[]'::jsonb)) x;
+  from jsonb_array_elements_text(coalesce(v_st->'passed', '[]'::jsonb)) with ordinality as t(val, ord);
 
   if p_seat = any(v_passed) then
     raise exception 'Pas geçen oyuncu tekrar konuşamaz.';
@@ -1665,7 +1665,7 @@ create or replace function public.submit_bid(p_room_id uuid, p_bid int)
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_uid uuid := auth.uid();
@@ -1692,7 +1692,7 @@ create or replace function public.batak_apply_trump_for_seat(
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_room public.rooms%rowtype;
@@ -1731,7 +1731,7 @@ create or replace function public.select_trump(p_room_id uuid, p_suit int)
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_uid uuid := auth.uid();
@@ -1758,7 +1758,7 @@ create or replace function public.batak_apply_bury_for_seat(
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_room public.rooms%rowtype;
@@ -1842,7 +1842,7 @@ create or replace function public.bury_cards(p_room_id uuid, p_card_ids int[])
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_uid uuid := auth.uid();
@@ -1865,7 +1865,7 @@ create or replace function public.take_kitty(p_room_id uuid)
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_uid uuid := auth.uid();
@@ -1923,7 +1923,7 @@ create or replace function public.batak_apply_play_for_seat(
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_room public.rooms%rowtype;
@@ -2019,7 +2019,7 @@ create or replace function public.play_card(p_room_id uuid, p_card_id int)
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_uid uuid := auth.uid();
@@ -2042,7 +2042,7 @@ create or replace function public.collect_trick(p_room_id uuid)
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_uid uuid := auth.uid();
@@ -2085,9 +2085,9 @@ begin
   v_trump := (v_st->>'trump')::int;
   v_winner := (public.batak_best_play(v_trick, v_trump)->>'p')::int;
 
-  select array_agg(x::int)
+  select array_agg(val::int order by ord)
   into v_won
-  from jsonb_array_elements_text(v_st->'won') x;
+  from jsonb_array_elements_text(v_st->'won') with ordinality as t(val, ord);
 
   v_won[v_winner + 1] := v_won[v_winner + 1] + 1;
   v_cards_left := (v_st->'handCounts'->>0)::int;
@@ -2176,7 +2176,7 @@ create or replace function public.next_round(p_room_id uuid)
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_uid uuid := auth.uid();
@@ -2225,7 +2225,7 @@ create or replace function public.finish_match_and_record(p_room_id uuid)
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_uid uuid := auth.uid();
@@ -2251,7 +2251,7 @@ create or replace function public.run_bot_step(p_room_id uuid)
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_uid uuid := auth.uid();
@@ -2464,7 +2464,7 @@ create or replace function public.get_recent_matches(
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 begin
   return coalesce(
