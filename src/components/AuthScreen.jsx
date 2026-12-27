@@ -68,12 +68,6 @@ export function AuthScreen({ pendingRoomCode, onStartPractice, onAuthSuccess }) 
         if (signUpErr) throw signUpErr;
 
         if (data?.session) {
-          await supabase
-            .rpc('update_my_profile', {
-              p_username: cleanInput,
-              p_avatar_color: avatarColor,
-            })
-            .catch(() => {});
           onAuthSuccess?.(data.session);
         } else {
           setInfo(

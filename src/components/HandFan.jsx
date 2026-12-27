@@ -2,10 +2,11 @@ import React, { useRef, useState } from 'react';
 import { PlayingCard } from './PlayingCard.jsx';
 
 /**
- * 2 Satırlı Akıllı Kart Yelpazesi + Hatasız Dokunma (Pointer Tracking)
- * - 9+ kartta 2 dengeli satır, 8 ve altında tek satır.
- * - Sadece basılan kartın cardId ve pointerId'sini takip eder; parmak başka karta kayarsa iptal eder.
- * - İlk dokunuşta kart yukarı kalkar (önizleme), ikinci dokunuşta veya aynı kartta >35px yukarı kaydırınca oynanır.
+ * 2 Satırlı Akıllı Mobil Kart Yelpazesi — Sıfır Gecikmeli Dokunma ve Sürükleyerek Atma
+ * Üç doğal oynama yönteminin tamamını aynı anda destekler:
+ * 1) Sürükle-Bırak: Kartı parmağınla masaya (yukarı doğru >28px, istediğin açıyla) sürükleyip bırak -> anında atar!
+ * 2) Çift Dokun: Karta 1. dokunuşta yukarı kalkar (seçilir), 2. dokunuşta anında masaya atılır!
+ * 3) Seç + Buton: 1. dokunuşta kart seçilince üstte çıkan "Masaya At" butonuna bas -> anında atar!
  */
 export function HandFan({
   hand = [],
@@ -17,7 +18,7 @@ export function HandFan({
   onPlayCard,
 }) {
   const gestureRef = useRef(null);
-  const [dragLift, setDragLift] = useState({ cardId: null, dy: 0 });
+  const [dragState, setDragState] = useState({ cardId: null, dx: 0, dy: 0 });
 
   if (!hand.length) {
     return <div className="h-24" />;
@@ -28,10 +29,10 @@ export function HandFan({
   const rows = twoRows ? [hand.slice(0, splitIdx), hand.slice(splitIdx)] : [hand];
 
   const getOverlapPx = (len) => {
-    if (len <= 5) return -6;
-    if (len <= 7) return -12;
-    if (len === 8) return -16;
-    return -18;
+    if (len <= 5) return -4;
+    if (len <= 7) return -10;
+    if (len === 8) return -14;
+    return -16;
   };
 
   const handlePointerDown = (e, card, interactive) => {
@@ -41,7 +42,7 @@ export function HandFan({
     try {
       e.currentTarget.setPointerCapture?.(e.pointerId);
     } catch {
-      // ignore pointer capture issues on older browsers
+      // ignore
     }
 
     gestureRef.current = {
@@ -49,65 +50,48 @@ export function HandFan({
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      cancelled: false,
+      moved: false,
     };
-    setDragLift({ cardId: card.id, dy: 0 });
+    setDragState({ cardId: card.id, dx: 0, dy: 0 });
   };
 
   const handlePointerMove = (e, card) => {
     const g = gestureRef.current;
-    if (!g || g.pointerId !== e.pointerId || g.cardId !== card.id || g.cancelled) {
+    if (!g || g.pointerId !== e.pointerId || g.cardId !== card.id) {
       return;
     }
 
     const dx = e.clientX - g.startX;
-    const upY = g.startY - e.clientY; // yukarı kaydırma pozitif
+    const dy = e.clientY - g.startY; // yukarı hareket negatif dy
 
-    // Parmak yan tarafa başka bir kartın üzerine kaydıysa iptal et
-    const hitEl =
-      typeof document !== 'undefined'
-        ? document.elementFromPoint(e.clientX, e.clientY)
-        : null;
-    const hitCardEl = hitEl?.closest?.('[data-card-id]');
-    const hitId = hitCardEl ? Number(hitCardEl.getAttribute('data-card-id')) : null;
-
-    if ((hitId !== null && hitId !== card.id && upY < 28) || (Math.abs(dx) > 40 && upY < 20)) {
-      g.cancelled = true;
-      setDragLift({ cardId: null, dy: 0 });
-      return;
+    if (Math.hypot(dx, dy) > 8) {
+      g.moved = true;
     }
 
-    if (!isBurying && isMyPlayTurn && upY > 4) {
-      setDragLift({ cardId: card.id, dy: Math.min(upY, 56) });
+    // Oynama sırasındayken kart parmağı 2 boyutlu olarak akıcı şekilde takip eder
+    if (!isBurying && isMyPlayTurn && dy < -4) {
+      const clampedDx = Math.max(-130, Math.min(130, dx * 0.85));
+      const clampedDy = Math.max(-150, Math.min(0, dy));
+      setDragState({ cardId: card.id, dx: clampedDx, dy: clampedDy });
     }
   };
 
   const handlePointerUp = (e, card) => {
     const g = gestureRef.current;
-    setDragLift({ cardId: null, dy: 0 });
+    setDragState({ cardId: null, dx: 0, dy: 0 });
     gestureRef.current = null;
 
-    if (!g || g.pointerId !== e.pointerId || g.cardId !== card.id || g.cancelled) {
+    if (!g || g.pointerId !== e.pointerId || g.cardId !== card.id) {
       return;
     }
 
     const dx = e.clientX - g.startX;
-    const upY = g.startY - e.clientY;
+    const upY = g.startY - e.clientY; // yukarı kaydırma pozitif değer
+    const totalDist = Math.hypot(dx, upY);
 
-    // Bırakma anında başka bir kartın üzerindeyse (ve yukarı fırlatma değilse) iptal et
-    const hitEl =
-      typeof document !== 'undefined'
-        ? document.elementFromPoint(e.clientX, e.clientY)
-        : null;
-    const hitCardEl = hitEl?.closest?.('[data-card-id]');
-    const hitId = hitCardEl ? Number(hitCardEl.getAttribute('data-card-id')) : null;
-
-    if (hitId !== null && hitId !== card.id && upY <= 35) {
-      return;
-    }
-
+    // Gömme aşaması: dokunulan kartı seç / seçimi kaldır
     if (isBurying) {
-      if (Math.hypot(dx, upY) < 26) {
+      if (totalDist < 34) {
         onToggleSelect?.(card.id);
       }
       return;
@@ -115,14 +99,14 @@ export function HandFan({
 
     if (!isMyPlayTurn || !legalIds.includes(card.id)) return;
 
-    // Aynı kartta >35px yukarı kaydırıldıysa doğrudan oyna
-    if (upY > 35 && Math.abs(dx) < 55) {
+    // 1) Yukarı (masaya doğru) >28px sürüklendiyse (köşeden çapraz sürükleme dahil!) doğrudan oyna!
+    if (upY > 28) {
       onPlayCard?.(card.id);
       return;
     }
 
-    // Normal dokunuş: ilk dokunuşta önizleme (yukarı kalkar), ikinci dokunuşta oynar
-    if (Math.hypot(dx, upY) < 24) {
+    // 2) Normal dokunuş: zaten seçiliyse hemen masaya at, değilse seçip yukarı kaldır
+    if (totalDist < 30) {
       if (selectedIds.includes(card.id)) {
         onPlayCard?.(card.id);
       } else {
@@ -133,20 +117,25 @@ export function HandFan({
 
   const handlePointerCancel = () => {
     gestureRef.current = null;
-    setDragLift({ cardId: null, dy: 0 });
+    setDragState({ cardId: null, dx: 0, dy: 0 });
   };
 
   return (
-    <div className="w-full px-1.5 pt-3 pb-1.5 select-none">
+    <div className="w-full px-1.5 pt-2.5 pb-1.5 select-none">
       {rows.map((row, rowIdx) => {
         const overlap = getOverlapPx(row.length);
+        // Üst satırda seçili veya sürüklenen kart varsa alt satırın üstünde görünsün
+        const rowHasActive = row.some(
+          (c) => selectedIds.includes(c.id) || dragState.cardId === c.id
+        );
+
         return (
           <div
             key={rowIdx}
             className="flex justify-center items-end relative"
             style={{
-              marginTop: rowIdx === 1 ? -26 : 0,
-              zIndex: rowIdx + 1,
+              marginTop: rowIdx === 1 ? -22 : 0,
+              zIndex: rowHasActive ? 30 : rowIdx + 1,
             }}
           >
             {row.map((card, idx) => {
@@ -155,11 +144,15 @@ export function HandFan({
               const isPlayable = isMyPlayTurn && legalIds.includes(card.id);
               const isInteractive = isBurying || isPlayable;
               const isDimmed = isMyPlayTurn && !isPlayable;
-              const extraDrag = dragLift.cardId === card.id ? dragLift.dy : 0;
+              const isDragging = dragState.cardId === card.id && dragState.dy < 0;
 
-              const archY = offsetFromCenter * offsetFromCenter * 0.52;
-              const liftY = isSelected ? 22 : isPlayable ? 7 : 0;
-              const deg = offsetFromCenter * 1.45;
+              const archY = offsetFromCenter * offsetFromCenter * 0.48;
+              const liftY = isSelected ? 24 : isPlayable ? 7 : 0;
+              const deg = isDragging ? 0 : offsetFromCenter * 1.35;
+              const tx = isDragging ? dragState.dx : 0;
+              const ty = archY - liftY + (isDragging ? dragState.dy : 0);
+              const scale = isDragging ? 1.07 : isSelected ? 1.03 : 1;
+              const readyToThrow = isDragging && dragState.dy < -28;
 
               return (
                 <PlayingCard
@@ -170,15 +163,18 @@ export function HandFan({
                   className="hand-card cursor-pointer"
                   style={{
                     marginLeft: idx === 0 ? 0 : `${overlap}px`,
-                    zIndex: isSelected ? 30 + idx : idx + 1,
-                    transform: `translateY(${archY - liftY - extraDrag}px) rotate(${deg}deg)`,
-                    filter: isDimmed ? 'brightness(0.5) saturate(0.75)' : 'none',
-                    outline: isSelected
-                      ? '2.5px solid #9fe0c4'
-                      : isPlayable
-                        ? '1px solid rgba(255,255,255,0.45)'
-                        : 'none',
-                    outlineOffset: isSelected ? '1px' : '0px',
+                    zIndex: isDragging ? 80 : isSelected ? 50 + idx : idx + 1,
+                    transition: isDragging ? 'none' : undefined,
+                    transform: `translate3d(${tx}px, ${ty}px, 0) rotate(${deg}deg) scale(${scale})`,
+                    filter: isDimmed ? 'brightness(0.48) saturate(0.7)' : 'none',
+                    outline: readyToThrow
+                      ? '3px solid #6ee7b7'
+                      : isSelected
+                        ? '2.5px solid #9fe0c4'
+                        : isPlayable
+                          ? '1px solid rgba(255,255,255,0.45)'
+                          : 'none',
+                    outlineOffset: isSelected || readyToThrow ? '1px' : '0px',
                   }}
                   onPointerDown={(e) => handlePointerDown(e, card, isInteractive)}
                   onPointerMove={(e) => handlePointerMove(e, card)}

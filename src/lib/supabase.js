@@ -35,12 +35,12 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
     persistSession: true,
     autoRefreshToken: true,
-    detectSessionInUrl: true,
+    detectSessionInUrl: false,
     storageKey: 'batak_online_auth_v1',
   },
   realtime: {
     params: {
-      eventsPerSecond: 15,
+      eventsPerSecond: 20,
     },
   },
 });

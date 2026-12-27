@@ -24,6 +24,7 @@ import {
 import {
   DEFAULT_SETTINGS,
   applyAction,
+  bestPlay,
   dealRound,
   maskStateForSeat,
 } from './game/rules.js';
@@ -82,11 +83,15 @@ export default function App() {
   const [forceLastBidderMin, setForceLastBidderMin] = useState(false);
   const [mustUndertrump, setMustUndertrump] = useState(true);
 
-  // Online oda durumu
+  // Online oda durumu ve tek-uçuşlu (single-flight) ağ koruma referansları
   const [onlineBundle, setOnlineBundle] = useState(null);
   const [busy, setBusy] = useState(false);
   const [bannerError, setBannerError] = useState('');
   const channelRef = useRef(null);
+  const latestVersionRef = useRef(0);
+  const lastSyncTsRef = useRef(0);
+  const refreshInFlightRef = useRef(false);
+  const refreshQueuedRef = useRef(false);
 
   // Masa Sohbeti (Chat) durumu
   const [chatMessages, setChatMessages] = useState([]);
@@ -98,6 +103,15 @@ export default function App() {
 
   // Yerel pratik masa durumu
   const [practiceGame, setPracticeGame] = useState(null);
+
+  const applyOnlineBundle = useCallback((bundle) => {
+    if (!bundle) return;
+    if (bundle.room?.version) {
+      latestVersionRef.current = Math.max(latestVersionRef.current, bundle.room.version);
+    }
+    lastSyncTsRef.current = Date.now();
+    setOnlineBundle(bundle);
+  }, []);
 
   useEffect(() => {
     chatOpenRef.current = chatOpen;
@@ -137,11 +151,11 @@ export default function App() {
     }
   }, []);
 
-  const broadcastRoomSync = useCallback(() => {
+  const broadcastRoomSync = useCallback((version = 0) => {
     channelRef.current?.send({
       type: 'broadcast',
       event: 'sync',
-      payload: { ts: Date.now() },
+      payload: { version, ts: Date.now() },
     });
   }, []);
 
@@ -163,34 +177,77 @@ export default function App() {
     [forceLastBidderMin, mustUndertrump]
   );
 
-  // Supabase Auth oturum ve profil yükleme
-  const fetchUserProfile = useCallback(async (user) => {
-    if (!supabase || !user) return;
-    const { data } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', user.id)
-      .maybeSingle();
-
-    if (data) {
-      setProfile(data);
-    } else {
-      const fallbackName =
-        user.user_metadata?.username ||
-        user.email?.split('@')[0] ||
-        `Oyuncu_${user.id.slice(0, 4)}`;
-      const fallbackColor = user.user_metadata?.avatar_color || '#245c4a';
-      const { data: created } = await supabase.rpc('update_my_profile', {
-        p_username: fallbackName.slice(0, 22),
-        p_avatar_color: fallbackColor,
-      });
-      if (created) setProfile(created);
+  // Supabase Auth oturum dinleyicisi:
+  // KRİTİK: onAuthStateChange içinde ASLA doğrudan supabase.rpc/from çağrısı yapılmaz (kilitlenme önlemi)!
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) {
+      setAuthReady(true);
+      return;
     }
+
+    supabase.auth.getSession().then(({ data }) => {
+      const sess = data?.session || null;
+      setSession(sess);
+      if (sess?.user) setGuestPracticeMode(false);
+      setAuthReady(true);
+    });
+
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      if (nextSession?.user) {
+        setGuestPracticeMode(false);
+      }
+    });
+
+    return () => {
+      sub?.subscription?.unsubscribe();
+    };
   }, []);
 
-  // Ana Lobideyken Açık Masaları ve Yarım Kalan Aktif Masayı Listele
+  // Oturum değiştikçe profil bilgisini kilit dışında asenkron yükle
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase || !session?.user) return;
+    let active = true;
+    const user = session.user;
+
+    (async () => {
+      try {
+        const { data } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', user.id)
+          .maybeSingle();
+
+        if (!active) return;
+        if (data) {
+          setProfile(data);
+        } else {
+          const fallbackName =
+            user.user_metadata?.username ||
+            user.email?.split('@')[0] ||
+            `Oyuncu_${user.id.slice(0, 4)}`;
+          const fallbackColor = user.user_metadata?.avatar_color || '#245c4a';
+          const { data: created } = await supabase.rpc('update_my_profile', {
+            p_username: fallbackName.slice(0, 22),
+            p_avatar_color: fallbackColor,
+          });
+          if (active && created) setProfile(created);
+        }
+      } catch {
+        // ignore transient fetch errors
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [session?.user?.id]);
+
+  // Ana Lobideyken Açık Masaları Listele (Tek-uçuş korumalı)
+  const lobbyFetchLockRef = useRef(false);
   const fetchLobbyRooms = useCallback(async () => {
-    if (!supabase || !session?.user) return;
+    if (!supabase || !session?.user || lobbyFetchLockRef.current) return;
+    lobbyFetchLockRef.current = true;
     setLoadingLobbies(true);
     try {
       const { data, error } = await supabase.rpc('list_lobby_rooms');
@@ -201,6 +258,7 @@ export default function App() {
     } catch {
       // ignore
     } finally {
+      lobbyFetchLockRef.current = false;
       setLoadingLobbies(false);
     }
   }, [session?.user]);
@@ -208,37 +266,13 @@ export default function App() {
   useEffect(() => {
     if (screen !== 'home' || !isSupabaseConfigured || !session?.user) return;
     fetchLobbyRooms();
-    const timer = setInterval(fetchLobbyRooms, 4500);
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchLobbyRooms();
+      }
+    }, 7000);
     return () => clearInterval(timer);
   }, [screen, session?.user, fetchLobbyRooms]);
-
-  useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) {
-      setAuthReady(true);
-      return;
-    }
-
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data?.session || null);
-      if (data?.session?.user) {
-        setGuestPracticeMode(false);
-        fetchUserProfile(data.session.user);
-      }
-      setAuthReady(true);
-    });
-
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession);
-      if (nextSession?.user) {
-        setGuestPracticeMode(false);
-        fetchUserProfile(nextSession.user);
-      }
-    });
-
-    return () => {
-      sub?.subscription?.unsubscribe();
-    };
-  }, [fetchUserProfile]);
 
   useEffect(() => {
     const onPop = () => {
@@ -247,6 +281,7 @@ export default function App() {
         setPendingRoomCode(code);
       } else if (screen === 'online_room') {
         setOnlineBundle(null);
+        latestVersionRef.current = 0;
         resetChatState();
         setScreen('home');
       }
@@ -255,15 +290,40 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, [screen, resetChatState]);
 
-  const refreshOnlineRoom = useCallback(async (roomId) => {
-    if (!supabase || !roomId) return null;
-    const { data, error } = await supabase.rpc('get_my_room_state', {
-      p_room_id: roomId,
-    });
-    if (error) throw error;
-    setOnlineBundle(data);
-    return data;
-  }, []);
+  // Tek-Uçuşlu (Single-Flight) Oda Yenileyici:
+  // Aynı anda birden fazla get_my_room_state isteğinin kuyruğa girip telefonu tıkamasını %100 engeller!
+  const refreshOnlineRoom = useCallback(
+    async (roomId, minExpectedVersion = 0) => {
+      if (!supabase || !roomId) return null;
+      if (minExpectedVersion > 0 && minExpectedVersion <= latestVersionRef.current) {
+        return null;
+      }
+
+      if (refreshInFlightRef.current) {
+        refreshQueuedRef.current = true;
+        return null;
+      }
+
+      refreshInFlightRef.current = true;
+      try {
+        const { data, error } = await supabase.rpc('get_my_room_state', {
+          p_room_id: roomId,
+        });
+        if (error) throw error;
+        applyOnlineBundle(data);
+        return data;
+      } finally {
+        refreshInFlightRef.current = false;
+        if (refreshQueuedRef.current) {
+          refreshQueuedRef.current = false;
+          setTimeout(() => {
+            refreshOnlineRoom(roomId).catch(() => {});
+          }, 60);
+        }
+      }
+    },
+    [applyOnlineBundle]
+  );
 
   const handleJoinRoomByCode = useCallback(
     async (rawCode) => {
@@ -279,6 +339,7 @@ export default function App() {
         });
         if (error) throw error;
 
+        latestVersionRef.current = 0;
         const bundle = await refreshOnlineRoom(data.room_id);
         if (bundle?.room?.code) {
           window.history.replaceState({}, '', `/room/${bundle.room.code}`);
@@ -305,10 +366,8 @@ export default function App() {
     }
   }, [authReady, session, pendingRoomCode, handleJoinRoomByCode]);
 
-  // Online Oda 3 Katmanlı Canlı Senkronizasyon:
-  // 1) Supabase Realtime postgres_changes (rooms + room_players)
-  // 2) Anlık WebSocket Broadcast ('sync' ve 'chat') — ~30ms gecikme
-  // 3) 3.5 sn emniyet resync — mobil 4G/Wi-Fi geçişlerinde takılmayı %100 sıfırlar
+  // Online Oda Hafif ve Fırtınasız Realtime Senkronizasyonu:
+  // YALNIZCA rooms tablosunu (ve version artışını) dinler; room_players heartbeat döngüsü tamamen kaldırıldı!
   const activeOnlineRoomId =
     screen === 'online_room' ? onlineBundle?.room?.id : null;
 
@@ -320,29 +379,23 @@ export default function App() {
       .on(
         'postgres_changes',
         {
-          event: '*',
+          event: 'UPDATE',
           schema: 'public',
           table: 'rooms',
           filter: `id=eq.${activeOnlineRoomId}`,
         },
-        () => {
-          refreshOnlineRoom(activeOnlineRoomId).catch(() => {});
+        (payload) => {
+          const incomingVer = payload?.new?.version || 0;
+          if (incomingVer > latestVersionRef.current) {
+            refreshOnlineRoom(activeOnlineRoomId, incomingVer).catch(() => {});
+          }
         }
       )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'room_players',
-          filter: `room_id=eq.${activeOnlineRoomId}`,
-        },
-        () => {
-          refreshOnlineRoom(activeOnlineRoomId).catch(() => {});
+      .on('broadcast', { event: 'sync' }, ({ payload }) => {
+        const incomingVer = payload?.version || 0;
+        if (!incomingVer || incomingVer > latestVersionRef.current) {
+          refreshOnlineRoom(activeOnlineRoomId, incomingVer).catch(() => {});
         }
-      )
-      .on('broadcast', { event: 'sync' }, () => {
-        refreshOnlineRoom(activeOnlineRoomId).catch(() => {});
       })
       .on('broadcast', { event: 'chat' }, ({ payload }) => {
         if (payload && payload.id && payload.text) {
@@ -352,26 +405,31 @@ export default function App() {
       })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
-          // Odaya yeni bağlanan kişi masadaki diğer telefonlara "ben geldim" sinyali gönderir
           channel.send({
             type: 'broadcast',
             event: 'sync',
-            payload: { ts: Date.now() },
+            payload: { version: latestVersionRef.current, ts: Date.now() },
           });
         }
       });
 
     channelRef.current = channel;
 
+    // Yalnızca uzun süre (10 sn+) hiç olay gelmediyse çalışan hafif emniyet kontrolü
     const safetySync = setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (
+        document.visibilityState === 'visible' &&
+        Date.now() - lastSyncTsRef.current > 10000
+      ) {
         refreshOnlineRoom(activeOnlineRoomId).catch(() => {});
       }
-    }, 3500);
+    }, 12000);
 
     const hb = setInterval(() => {
-      supabase.rpc('heartbeat_room', { p_room_id: activeOnlineRoomId }).catch(() => {});
-    }, 15000);
+      if (document.visibilityState === 'visible') {
+        supabase.rpc('heartbeat_room', { p_room_id: activeOnlineRoomId }).catch(() => {});
+      }
+    }, 25000);
 
     const handleReconnect = () => {
       if (document.visibilityState === 'visible') {
@@ -414,14 +472,14 @@ export default function App() {
     let timerId = null;
 
     if (state.phase === 'play' && (state.trick?.length || 0) === room.mode) {
-      const delay = isHost ? 1120 : 2150;
+      const delay = isHost ? 1100 : 2300;
       timerId = setTimeout(() => {
         supabase
           .rpc('collect_trick', { p_room_id: room.id })
           .then(({ data }) => {
-            if (data) {
-              setOnlineBundle(data);
-              broadcastRoomSync();
+            if (data?.room) {
+              applyOnlineBundle(data);
+              broadcastRoomSync(data.room.version);
             }
           })
           .catch(() => {});
@@ -431,14 +489,14 @@ export default function App() {
 
     if (state.phase === 'reveal') {
       const isPrimary = state.bidder === mySeat || isHost;
-      const delay = isPrimary ? 4500 : 5500;
+      const delay = isPrimary ? 4500 : 5600;
       timerId = setTimeout(() => {
         supabase
           .rpc('take_kitty', { p_room_id: room.id })
           .then(({ data }) => {
-            if (data) {
-              setOnlineBundle(data);
-              broadcastRoomSync();
+            if (data?.room) {
+              applyOnlineBundle(data);
+              broadcastRoomSync(data.room.version);
             }
           })
           .catch(() => {});
@@ -455,14 +513,14 @@ export default function App() {
     if (actorSeat !== null && actorSeat !== undefined) {
       const actorPlayer = players.find((p) => p.seat === actorSeat);
       if (actorPlayer?.is_bot) {
-        const delay = isHost ? 680 : 1750;
+        const delay = isHost ? 650 : 1900;
         timerId = setTimeout(() => {
           supabase
             .rpc('run_bot_step', { p_room_id: room.id })
             .then(({ data }) => {
-              if (data) {
-                setOnlineBundle(data);
-                broadcastRoomSync();
+              if (data?.room) {
+                applyOnlineBundle(data);
+                broadcastRoomSync(data.room.version);
               }
             })
             .catch(() => {});
@@ -479,6 +537,7 @@ export default function App() {
     onlineBundle?.state?.turn,
     onlineBundle?.state?.trick?.length,
     session?.user?.id,
+    applyOnlineBundle,
     broadcastRoomSync,
   ]);
 
@@ -599,18 +658,18 @@ export default function App() {
   }, [screen, practiceGame, dispatchPracticeAction]);
 
   // --------------------------------------------------------------------------
-  // ONLINE ODA & SOHBET AKSİYONLARI
+  // ONLINE ODA & 0ms OPTİMİSTİK KART OYNAMA AKSİYONLARI
   // --------------------------------------------------------------------------
   const runOnlineRpc = async (fnName, params = {}) => {
-    if (!supabase) return;
+    if (!supabase) return null;
     setBusy(true);
     setBannerError('');
     try {
       const { data, error } = await supabase.rpc(fnName, params);
       if (error) throw error;
       if (data?.room) {
-        setOnlineBundle(data);
-        broadcastRoomSync();
+        applyOnlineBundle(data);
+        broadcastRoomSync(data.room.version);
       }
       return data;
     } catch (err) {
@@ -618,6 +677,51 @@ export default function App() {
       return null;
     } finally {
       setBusy(false);
+    }
+  };
+
+  // 0ms Optimistik Kart Atışı: Parmağını çektiğin salisede kart elinden çıkıp masaya uçar!
+  const handleOnlinePlayCard = async (cardId) => {
+    if (!supabase || !onlineBundle?.room || !onlineBundle?.state) return;
+    const prevBundle = onlineBundle;
+    const { room, state, mySeat } = prevBundle;
+    const card = (state.myHand || []).find((c) => c.id === cardId);
+    if (!card) return;
+
+    const nextMyHand = state.myHand.filter((c) => c.id !== cardId);
+    const nextTrick = [...(state.trick || []), { p: mySeat, c: card }];
+    const full = nextTrick.length === room.mode;
+    const winner = full ? bestPlay(nextTrick, state.trump)?.p ?? mySeat : null;
+    const nextCounts = [...(state.handCounts || [])];
+    nextCounts[mySeat] = nextMyHand.length;
+
+    setOnlineBundle({
+      ...prevBundle,
+      state: {
+        ...state,
+        myHand: nextMyHand,
+        handCounts: nextCounts,
+        trick: nextTrick,
+        trickWinner: winner,
+        broken: Boolean(state.broken || card.s === state.trump),
+        turn: full ? winner : (mySeat + 1) % room.mode,
+      },
+    });
+
+    try {
+      const { data, error } = await supabase.rpc('play_card', {
+        p_room_id: room.id,
+        p_card_id: cardId,
+      });
+      if (error) throw error;
+      if (data?.room) {
+        applyOnlineBundle(data);
+        broadcastRoomSync(data.room.version);
+      }
+    } catch (err) {
+      // Sunucu reddederse (örn. internet koptuysa) kartı eline geri koy
+      setOnlineBundle(prevBundle);
+      setBannerError(err?.message || 'Kart oynanamadı, bağlantınızı kontrol edin.');
     }
   };
 
@@ -633,6 +737,7 @@ export default function App() {
       });
       if (error) throw error;
 
+      latestVersionRef.current = 0;
       const bundle = await refreshOnlineRoom(data.room_id);
       if (bundle?.room?.code) {
         window.history.pushState({}, '', `/room/${bundle.room.code}`);
@@ -660,8 +765,8 @@ export default function App() {
         latest = data;
       }
       if (latest?.room) {
-        setOnlineBundle(latest);
-        broadcastRoomSync();
+        applyOnlineBundle(latest);
+        broadcastRoomSync(latest.room.version);
       }
     } catch (err) {
       setBannerError(err?.message || 'Bot eklenemedi.');
@@ -715,8 +820,8 @@ export default function App() {
       if (error) throw error;
       setProfile(data);
       if (activeOnlineRoomId) {
-        await refreshOnlineRoom(activeOnlineRoomId).catch(() => {});
-        broadcastRoomSync();
+        const refreshed = await refreshOnlineRoom(activeOnlineRoomId).catch(() => null);
+        broadcastRoomSync(refreshed?.room?.version || 0);
       }
     } else {
       setProfile(saveLocalProfile(updates));
@@ -729,6 +834,7 @@ export default function App() {
     }
     setShowProfileModal(false);
     setOnlineBundle(null);
+    latestVersionRef.current = 0;
     resetChatState();
     setScreen('home');
     window.history.replaceState({}, '', '/');
@@ -736,6 +842,7 @@ export default function App() {
 
   const handleLeaveToHome = () => {
     setOnlineBundle(null);
+    latestVersionRef.current = 0;
     setPracticeGame(null);
     resetChatState();
     setBannerError('');
@@ -780,7 +887,6 @@ export default function App() {
     );
   }
 
-  // Yerel Botlarla Pratik Masası (Maç bitene kadar history gizli!)
   if (screen === 'practice_game' && practiceGame) {
     const isPracticeFinished = practiceGame.room.status === 'finished';
     const masked = maskStateForSeat(practiceGame.rawState, 0, {
@@ -837,9 +943,6 @@ export default function App() {
     );
   }
 
-  // Canlı Çok Oyunculu Oda:
-  // NOT: Koltuk değiştirme YALNIZCA oyun başlamadan önceki 'lobby' ekranında aktiftir!
-  // Oyun başladığı anda ('playing') GameTable ekranına geçilir ve koltuklar sabitlenir.
   if (screen === 'online_room' && onlineBundle?.room) {
     if (onlineBundle.room.status === 'lobby') {
       return (
@@ -936,12 +1039,7 @@ export default function App() {
             p_room_id: onlineBundle.room.id,
           })
         }
-        onPlayCard={(id) =>
-          runOnlineRpc('play_card', {
-            p_room_id: onlineBundle.room.id,
-            p_card_id: id,
-          })
-        }
+        onPlayCard={handleOnlinePlayCard}
         onNextRound={() =>
           runOnlineRpc('next_round', {
             p_room_id: onlineBundle.room.id,
@@ -957,9 +1055,6 @@ export default function App() {
     );
   }
 
-  // --------------------------------------------------------------------------
-  // ANA LOBİ EKRANI
-  // --------------------------------------------------------------------------
   return (
     <main className="felt safe-shell h-full w-full max-w-[480px] mx-auto flex flex-col px-5 py-4 thin-scroll sm:border-x sm:border-white/10">
       <header className="flex items-center justify-between gap-2 mb-3.5">
@@ -1027,7 +1122,6 @@ export default function App() {
         </div>
       )}
 
-      {/* DEVAM EDEN AKTİF MASAN VARSA TEK TIKLA GERİ DÖN */}
       {isSupabaseConfigured && session && myActiveRooms.length > 0 && (
         <div className="space-y-1.5 mb-3.5">
           {myActiveRooms.map((mr) => (
@@ -1055,7 +1149,6 @@ export default function App() {
         </div>
       )}
 
-      {/* AÇIK CANLI LOBİLER (ARKADAŞIN MASASINI GÖRÜP KOD YAZMADAN TEK TIKLA KATIL!) */}
       {isSupabaseConfigured && session && (
         <div className="glass rounded-2xl p-3.5 mb-3.5">
           <div className="flex items-center justify-between mb-2">
@@ -1108,7 +1201,6 @@ export default function App() {
             </div>
           )}
 
-          {/* Kod ile katılma satırı */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1135,7 +1227,6 @@ export default function App() {
         </div>
       )}
 
-      {/* YENİ MASA KURULUM KARTI */}
       <div className="glass rounded-2xl p-4 space-y-3.5">
         <div>
           <label className="block text-xs font-semibold text-white/75 mb-2 flex items-center gap-1.5">

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowUp,
   Check,
   ClipboardList,
   Copy,
@@ -20,6 +21,7 @@ import {
   SUIT_NAMES,
   computeSinkCounts,
   computeTotals,
+  formatRank,
   isRedSuit,
   legalCards,
   maxBid,
@@ -257,6 +259,13 @@ export function GameTable({
     setSelectedIds([]);
     onPlayCard?.(cardId);
   };
+
+  const selectedPlayableCard = useMemo(() => {
+    if (!isMyPlayTurn || !selectedIds.length) return null;
+    const cid = selectedIds[0];
+    if (!allowedIds.includes(cid)) return null;
+    return myHand.find((c) => c.id === cid) || null;
+  }, [isMyPlayTurn, selectedIds, allowedIds, myHand]);
 
   const handleCopyInvite = async () => {
     const code = room?.code || 'PRATİK';
@@ -919,8 +928,10 @@ export function GameTable({
                 • Gömülecek: <strong>{selectedIds.length}/4</strong>
               </span>
             )}
-            {isMyPlayTurn && (
-              <span className="ml-2 text-emerald-200 font-semibold">• Sıra sende</span>
+            {isMyPlayTurn && !selectedPlayableCard && (
+              <span className="ml-1.5 text-emerald-200 font-semibold">
+                • Yukarı sürükle veya çift dokun
+              </span>
             )}
           </div>
         </div>
@@ -938,6 +949,23 @@ export function GameTable({
           mySeat={viewSeat}
         />
       </div>
+
+      {/* SEÇİLİ KARTI TEK DOKUNUŞLA MASAYA ATMA BUTONU */}
+      {selectedPlayableCard && (
+        <div className="px-3 pt-1.5 z-20">
+          <button
+            type="button"
+            onClick={() => handlePlayCard(selectedPlayableCard.id)}
+            className="go w-full rounded-xl py-2.5 text-sm flex items-center justify-center gap-1.5 shadow-lg"
+          >
+            <ArrowUp className="w-4 h-4" />
+            <span>
+              {SUITS[selectedPlayableCard.s]} {SUIT_NAMES[selectedPlayableCard.s]}{' '}
+              {formatRank(selectedPlayableCard.r)} — Masaya At
+            </span>
+          </button>
+        </div>
+      )}
 
       {/* GİZLİ 4 KART GÖMME BUTONU */}
       {isBurying && (

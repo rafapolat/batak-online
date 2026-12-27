@@ -89,6 +89,7 @@ create table if not exists public.rooms (
 );
 
 create index if not exists rooms_code_idx on public.rooms (code);
+create index if not exists rooms_status_created_idx on public.rooms (status, created_at desc);
 
 -- 1.3 Oda Koltukları (Gerçek Oyuncular + Akıllı Botlar)
 create table if not exists public.room_players (
@@ -295,7 +296,8 @@ create policy "Maç elleri okunabilir"
 
 grant select on public.leaderboard_stats to authenticated, anon;
 
--- Realtime yayınına rooms ve room_players tablolarını ekle
+-- Realtime yayınına yalnızca rooms tablosunu ekle (koltuk/isim değişimleri de rooms.version'ı artırır;
+-- room_players heartbeat yazımlarının Realtime fırtınası yaratmasını tamamen engeller)
 do $$
 begin
   if not exists (
@@ -305,11 +307,11 @@ begin
     alter publication supabase_realtime add table public.rooms;
   end if;
 
-  if not exists (
+  if exists (
     select 1 from pg_publication_tables
     where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'room_players'
   ) then
-    alter publication supabase_realtime add table public.room_players;
+    alter publication supabase_realtime drop table public.room_players;
   end if;
 exception when others then
   null;
@@ -1018,11 +1020,9 @@ begin
   where room_id = p_room_id and user_id = v_uid
   limit 1;
 
-  if v_my_seat is not null then
-    update public.room_players
-    set last_seen_at = now()
-    where room_id = p_room_id and seat = v_my_seat;
-  end if;
+  -- NOT: get_my_room_state salt-okunur kalmalıdır (burada room_players UPDATE yapılırsa
+  -- Realtime postgres_changes dinleyicileri tüm oyuncularda sonsuz döngü tetikler!).
+  -- Bağlantı nabzı yalnızca heartbeat_room üzerinden aralıklı güncellenir.
 
   select coalesce(
     jsonb_agg(
@@ -1093,7 +1093,7 @@ begin
 end;
 $$;
 
--- 5.3 Bağlantı Nabzı (Heartbeat)
+-- 5.3 Bağlantı Nabzı (Heartbeat — gereksiz Realtime trafiğini önlemek için en az 20 sn arayla yazar)
 create or replace function public.heartbeat_room(p_room_id uuid)
 returns void
 language plpgsql
@@ -1104,7 +1104,9 @@ begin
   if auth.uid() is null then return; end if;
   update public.room_players
   set last_seen_at = now()
-  where room_id = p_room_id and user_id = auth.uid();
+  where room_id = p_room_id
+    and user_id = auth.uid()
+    and last_seen_at < now() - interval '20 seconds';
 end;
 $$;
 
