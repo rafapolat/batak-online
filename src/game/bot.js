@@ -49,21 +49,6 @@ export function decideBotAction(state, seat = state.turn) {
 
   if (state.phase === 'bid') {
     const est = estimateTricks(hand, state.n);
-    // Diğer herkes pas geçtiyse ve ihale son kişi olarak botta 7'den kalacaksa,
-    // çok büyük bir el (10+) yoksa gereksiz yere 8'e yükseltmeyip 7'den alır (v: 0)
-    if (
-      state.high === 0 &&
-      state.passed.length === state.n - 1 &&
-      state.settings?.forceLastBidderMin !== false &&
-      est < 10
-    ) {
-      return {
-        type: 'placeBid',
-        p: seat,
-        v: 0,
-      };
-    }
-
     const nextMin = state.high > 0 ? state.high + 1 : minBid(state.n);
     const shouldBid = nextMin <= maxBid(state.n) && nextMin <= est;
     return {

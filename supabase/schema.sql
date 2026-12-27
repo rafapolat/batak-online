@@ -586,6 +586,8 @@ declare
   v_kitty jsonb := '[]'::jsonb;
   v_no_face int[] := array[]::int[];
   v_has_no_face boolean := false;
+  v_force_last boolean;
+  v_stay_seat int;
   v_bid_starter int;
   v_k int := case when p_mode = 3 then 16 else 13 end;
   v_counts jsonb := case when p_mode = 3 then '[16,16,16]'::jsonb else '[13,13,13,13]'::jsonb end;
@@ -615,7 +617,17 @@ begin
   end if;
 
   v_has_no_face := coalesce(array_length(v_no_face, 1), 0) > 0;
-  v_bid_starter := coalesce(p_starter, (p_round + p_redeal_count) % p_mode);
+  v_force_last := coalesce((p_settings->>'forceLastBidderMin')::boolean, true);
+  -- Her el "ihale kalacak kişi" (7/5 adayı) bir sağdaki koltuğa (+1, saat yönünün tersine) kayar;
+  -- el bozulursa (redeal) round değişmediği için kalacak kişi kaymaz!
+  v_stay_seat := case when v_force_last then (p_round % p_mode) else null end;
+  v_bid_starter := coalesce(
+    p_starter,
+    case
+      when v_force_last then ((v_stay_seat + 1) % p_mode)
+      else ((p_round + p_redeal_count) % p_mode)
+    end
+  );
 
   insert into public.room_secrets (room_id, round_no, hands, kitty, buried, history, no_face_seats)
   values (p_room_id, p_round, v_hands, v_kitty, '[]'::jsonb, v_hist, to_jsonb(v_no_face))
@@ -636,6 +648,8 @@ begin
     'settings', coalesce(p_settings, '{"forceLastBidderMin": true, "mustUndertrump": true}'::jsonb),
     'completedRoundsCount', jsonb_array_length(v_hist),
     'phase', case when v_has_no_face then 'no_face_check' else 'bid' end,
+    'staySeat', v_stay_seat,
+    'stayedByAllPass', false,
     'bidStarter', v_bid_starter,
     'turn', case when v_has_no_face then v_no_face[1] else v_bid_starter end,
     'passed', '[]'::jsonb,
@@ -1559,25 +1573,8 @@ begin
     v_passed := array_append(v_passed, p_seat);
     v_bids := jsonb_set(v_bids, array[p_seat::text], '"Pas"'::jsonb);
 
-    -- Herkes pas geçtiyse (kimse 8+ ile ihaleye girmediyse):
+    -- Herkes pas geçtiyse (yalnızca forceLastBidderMin kapalıyken buraya ulaşılır -> yeniden dağıt)
     if array_length(v_passed, 1) = v_n then
-      v_force_last := coalesce((v_room.settings->>'forceLastBidderMin')::boolean, true);
-      if v_force_last then
-        -- Varsayılan kural: Kalacak son kişiye 3'lü Gömmeli'de 7'den (4'lüde 5'ten) kalır!
-        v_bids := jsonb_set(v_bids, array[p_seat::text], to_jsonb(case when v_n = 3 then 7 else 5 end));
-        v_st := v_st || jsonb_build_object(
-          'passed', to_jsonb(v_passed),
-          'bids', v_bids,
-          'high', case when v_n = 3 then 7 else 5 end,
-          'bidder', p_seat,
-          'turn', p_seat,
-          'phase', 'trump'
-        );
-        update public.rooms set public_state = v_st, version = version + 1 where id = p_room_id;
-        return;
-      end if;
-
-      -- Oda ayarında kalma kuralı kapatıldıysa el yeniden dağıtılır
       select * into v_secrets from public.room_secrets where room_id = p_room_id;
       perform public.batak_deal_into_room(
         p_room_id,
@@ -1595,28 +1592,45 @@ begin
 
     -- n - 1 kişi pas geçtiyse:
     if array_length(v_passed, 1) = v_n - 1 then
+      -- 1) Birisi zaten 8+ (4'lüde 5+) ile ihaleye girmişse ihale onda kalır
       if v_high > 0 and v_bidder is not null then
         v_st := v_st || jsonb_build_object(
           'passed', to_jsonb(v_passed),
           'bids', v_bids,
           'turn', v_bidder,
+          'stayedByAllPass', false,
           'phase', 'trump'
         );
         update public.rooms set public_state = v_st, version = version + 1 where id = p_room_id;
         return;
       end if;
 
-      -- Kimse henüz 8+ söylemediyse sıra kalacak son kişiye geçer (ister Pas deyip 7'den alır, ister 8+ söyler)
+      -- 2) Kimse 8+ ile ihaleye girmediyse:
       select s into v_last_seat
       from generate_series(0, v_n - 1) s
       where not (s = any(v_passed))
       limit 1;
 
-      v_st := v_st || jsonb_build_object(
-        'passed', to_jsonb(v_passed),
-        'bids', v_bids,
-        'turn', v_last_seat
-      );
+      v_force_last := coalesce((v_room.settings->>'forceLastBidderMin')::boolean, true);
+      if v_force_last then
+        -- Varsayılan kural: İhale otomatik olarak 7'den (4'lüde 5'ten) kalacak kişiye (staySeat) kalır ve koz seçimine geçilir!
+        v_bids := jsonb_set(v_bids, array[v_last_seat::text], to_jsonb(case when v_n = 3 then 7 else 5 end));
+        v_st := v_st || jsonb_build_object(
+          'passed', to_jsonb(v_passed),
+          'bids', v_bids,
+          'high', case when v_n = 3 then 7 else 5 end,
+          'bidder', v_last_seat,
+          'turn', v_last_seat,
+          'stayedByAllPass', true,
+          'phase', 'trump'
+        );
+      else
+        v_st := v_st || jsonb_build_object(
+          'passed', to_jsonb(v_passed),
+          'bids', v_bids,
+          'turn', v_last_seat
+        );
+      end if;
 
       update public.rooms set public_state = v_st, version = version + 1 where id = p_room_id;
       return;
@@ -2373,13 +2387,7 @@ begin
     v_max_bid := case when v_room.mode = 3 then 16 else 13 end;
     v_next_bid := case when v_high > 0 then v_high + 1 else v_min_bid end;
 
-    -- Diğer herkes pas geçtiyse ve ihale botta 7'den kalacaksa, çok büyük el (10+) yoksa 7'den al (0 gönder)
-    if v_high = 0
-       and jsonb_array_length(coalesce(v_st->'passed', '[]'::jsonb)) = v_room.mode - 1
-       and coalesce((v_room.settings->>'forceLastBidderMin')::boolean, true)
-       and floor(v_est)::int < 10 then
-      perform public.batak_apply_bid_for_seat(p_room_id, v_actor, 0);
-    elsif v_next_bid <= v_max_bid and v_next_bid <= floor(v_est)::int then
+    if v_next_bid <= v_max_bid and v_next_bid <= floor(v_est)::int then
       perform public.batak_apply_bid_for_seat(p_room_id, v_actor, v_next_bid);
     else
       perform public.batak_apply_bid_for_seat(p_room_id, v_actor, 0);

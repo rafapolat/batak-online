@@ -9,7 +9,9 @@ import {
   Flag,
   Lock,
   RefreshCw,
+  RotateCcw,
   Sparkles,
+  Target,
   Trophy,
   Unlock,
   Volume2,
@@ -34,46 +36,50 @@ import { ScoreboardDrawer } from './ScoreboardDrawer.jsx';
 import { TableChatWidget } from './TableChatDrawer.jsx';
 import { sound } from '../utils/sound.js';
 
-// Göreli koltuk koordinatları (rel = 0 her zaman alt/ben)
+// Göreli koltuk koordinatları — SAAT YÖNÜNÜN TERSİ (Sağdan Sola Dönüş):
+// rel = 0: Alt (Sen)
+// rel = 1: Sağ / Sağ Üst (Senin sağındaki oyuncu — senden hemen sonra oynar!)
+// 3'lüde rel = 2: Sol Üst (Senin solundaki oyuncu — senden önce oynar)
+// 4'lüde rel = 2: Karşı/Üst, rel = 3: Sol (Senin solundaki oyuncu — senden önce oynar)
 const FROM_VECTORS = {
   3: [
     [0, 155],
-    [-145, -105],
     [145, -105],
+    [-145, -105],
   ],
   4: [
     [0, 155],
-    [-165, -20],
-    [0, -155],
     [165, -20],
+    [0, -155],
+    [-165, -20],
   ],
 };
 
 const TABLE_SPOTS = {
   3: [
     [0, 44, -2],
-    [-48, -28, -8],
     [48, -28, 7],
+    [-48, -28, -8],
   ],
   4: [
     [0, 56, -2],
-    [-64, 0, -9],
-    [0, -56, 3],
     [64, 0, 8],
+    [0, -56, 3],
+    [-64, 0, -9],
   ],
 };
 
 const SWEEP_VECTORS = {
   3: [
     [0, 175],
-    [-145, -145],
     [145, -145],
+    [-145, -145],
   ],
   4: [
     [0, 175],
-    [-155, -125],
-    [0, -175],
     [155, -125],
+    [0, -175],
+    [-155, -125],
   ],
 };
 
@@ -142,6 +148,27 @@ export function GameTable({
   useEffect(() => {
     setSelectedIds([]);
   }, [state?.phase, state?.round, state?.redealCount]);
+
+  // Herkes pas geçip ihale kalacak kişiye (staySeat) 7/5'ten kaldığında net bildirim göster
+  const prevTrumpStayedKeyRef = useRef('');
+  useEffect(() => {
+    if (!state) return;
+    const key = `${state.round}-${state.redealCount}-${state.phase}`;
+    if (
+      state.phase === 'trump' &&
+      state.stayedByAllPass &&
+      prevTrumpStayedKeyRef.current !== key
+    ) {
+      prevTrumpStayedKeyRef.current = key;
+      const who =
+        state.bidder === viewSeat
+          ? 'sana'
+          : `${playerBySeat(state.bidder).display_name} oyuncusuna`;
+      setRedealBannerText(`Herkes pas geçti — İhale ${state.high}'den ${who} kaldı!`);
+      const timer = setTimeout(() => setRedealBannerText(''), 2800);
+      return () => clearTimeout(timer);
+    }
+  }, [state?.round, state?.redealCount, state?.phase, state?.stayedByAllPass, state?.bidder, state?.high, viewSeat]);
 
   // Harfsiz el bozma veya herkes pas nedeniyle yeniden dağıtım olduğunda 2.5 sn bildirim
   useEffect(() => {
@@ -282,14 +309,26 @@ export function GameTable({
     }
   };
 
+  const staySeat =
+    state?.staySeat !== undefined
+      ? state.staySeat
+      : (room?.settings?.forceLastBidderMin ?? state?.settings?.forceLastBidderMin) !== false
+        ? (state?.round || 0) % n
+        : null;
+
   const seatBadgeText = (seat) => {
     if (!state) return '';
     if (state.phase === 'no_face_check') {
-      return 'Hazırlık';
+      return seat === staySeat ? `${forcedMinBid(n)} Adayı` : 'Hazırlık';
     }
     if (state.phase === 'bid') {
       const b = state.bids?.[seat] ?? state.bids?.[String(seat)];
-      return b ? String(b) : state.turn === seat ? 'Düşünüyor…' : 'Bekliyor';
+      if (b) return String(b);
+      if (state.turn === seat) return 'Düşünüyor…';
+      if (seat === staySeat && (state.high || 0) === 0) {
+        return `${forcedMinBid(n)} Kalır`;
+      }
+      return 'Bekliyor';
     }
     const tricks = state.won?.[seat] || 0;
     if (seat === state.bidder) {
@@ -303,8 +342,10 @@ export function GameTable({
     return nowTs - new Date(p.last_seen_at).getTime() > 38000;
   };
 
+  // Ekranda sol -> orta -> sağ yerleşimi:
+  // Saat yönünün tersine dönmesi için SAĞ koltukta rel=1 (senden sonraki), SOL koltukta rel=n-1 (senden önceki) oturur!
   const opponentSeats = useMemo(() => {
-    const rels = n === 3 ? [1, 2] : [1, 2, 3];
+    const rels = n === 3 ? [2, 1] : [3, 2, 1];
     return rels.map((rel) => (viewSeat + rel) % n);
   }, [n, viewSeat]);
 
@@ -454,6 +495,15 @@ export function GameTable({
                 </span>
               </div>
 
+              {staySeat === seat &&
+                ['no_face_check', 'bid'].includes(state?.phase) &&
+                (state?.high || 0) === 0 && (
+                  <div className="mt-1 flex items-center justify-center gap-1 text-[10px] font-bold text-emerald-200 bg-emerald-400/15 border border-emerald-300/25 rounded-md px-1.5 py-0.5">
+                    <Target className="w-2.5 h-2.5 shrink-0" />
+                    <span className="truncate">Pas Kalırsa: {forcedMinBid(n)}</span>
+                  </div>
+                )}
+
               {disconnected && (
                 <div className="mt-1 flex items-center gap-1 text-[10px] text-amber-200/90 bg-black/35 rounded px-1.5 py-0.5">
                   <WifiOff className="w-2.5 h-2.5 shrink-0" />
@@ -464,6 +514,30 @@ export function GameTable({
           );
         })}
       </div>
+
+      {/* İHALE SIRASINDA DÖNÜŞ YÖNÜ & KİME KALACAĞI BİLGİ ŞERİDİ */}
+      {(state?.trump === null || state?.trump === undefined) &&
+        ['no_face_check', 'bid'].includes(state?.phase) && (
+          <div className="flex justify-center items-center gap-1.5 px-3 pt-1.5 z-10">
+            <div className="glass rounded-full px-3 py-1 text-[11px] flex items-center gap-1.5 text-white/85">
+              <RotateCcw className="w-3 h-3 text-emerald-300 shrink-0" />
+              <span>Sağdan Döner</span>
+              {staySeat !== null && (state?.high || 0) === 0 && (
+                <>
+                  <span className="text-white/30">•</span>
+                  <span>
+                    Pas kalırsa <strong>{forcedMinBid(n)}</strong>:{' '}
+                    <strong className="text-emerald-200">
+                      {staySeat === viewSeat
+                        ? 'Sana Kalır'
+                        : playerBySeat(staySeat).display_name}
+                    </strong>
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+        )}
 
       {/* KOZ + İHALE + KOZ KIRILDI/KİLİTLİ MİNİ ROZETİ */}
       {state?.trump !== null && state?.trump !== undefined && (
@@ -609,32 +683,28 @@ export function GameTable({
         {state?.phase === 'bid' &&
           (state.turn === viewSeat ? (
             (() => {
-              const stayRuleOn =
-                (room?.settings?.forceLastBidderMin ??
-                  state?.settings?.forceLastBidderMin) !== false;
-              const isLastStayingOnMe =
-                stayRuleOn &&
-                (state.high || 0) === 0 &&
-                (state.passed?.length || 0) === n - 1;
+              const stayRuleOn = staySeat !== null && staySeat !== undefined;
               const stayBidVal = forcedMinBid(n);
+              const stayOwnerName =
+                staySeat === viewSeat
+                  ? 'Sana'
+                  : `${playerBySeat(staySeat).display_name} oyuncusuna`;
 
               return (
                 <div className="glass-strong rounded-2xl p-4 text-center w-[90%] max-w-sm z-30 shadow-2xl">
                   <p className="font-serif text-base mb-0.5">
-                    {isLastStayingOnMe
-                      ? `Diğerleri Pas Geçti — İhale ${stayBidVal}'den Sana Kalıyor`
-                      : state.high > 0
-                        ? `En Yüksek İhale: ${state.high}`
-                        : `İhaleye Gir (Min ${minBid(n)})`}
+                    {state.high > 0
+                      ? `En Yüksek İhale: ${state.high} (${playerBySeat(state.bidder).display_name})`
+                      : `İhaleye Gir (Min ${minBid(n)})`}
                   </p>
                   <p className="text-xs text-white/65 mb-3">
-                    {isLastStayingOnMe
-                      ? `${stayBidVal}'den alıp koz seçebilir veya istersen ${minBid(n)}+ ile yükseltebilirsin.`
-                      : n === 3
-                        ? stayRuleOn
-                          ? 'Girmek için en az 8 söylemelisin (herkes pas derse son kişiye 7’den kalır).'
-                          : 'Girmek için en az 8 söylemelisin.'
-                        : 'İhaleyi alırsan kozu belirleyip ilk eli açacaksın.'}
+                    {state.high === 0 && stayRuleOn
+                      ? `Kimse ${minBid(n)}+ demezse ihale ${stayBidVal}'den ${stayOwnerName} kalır.`
+                      : state.high > 0 && staySeat === viewSeat
+                        ? 'İhaleyi yükseltebilir veya Pas diyerek bırakabilirsin.'
+                        : n === 3
+                          ? 'Girmek için en az 8 söylemelisin.'
+                          : 'İhaleyi alırsan kozu belirleyip ilk eli açacaksın.'}
                   </p>
                   <div className="grid grid-cols-5 gap-1.5">
                     {Array.from(
@@ -664,16 +734,27 @@ export function GameTable({
                     onClick={() => onPlaceBid?.(0)}
                     className="go rounded-xl w-full py-2.5 mt-2.5 text-sm"
                   >
-                    {isLastStayingOnMe
-                      ? `${stayBidVal}'den Al & Koz Seç`
-                      : 'Pas Geç'}
+                    Pas Geç
                   </button>
                 </div>
               );
             })()
           ) : (
-            <div className="glass rounded-full px-4 py-2 text-xs font-medium text-white/90">
-              <strong>{playerBySeat(state.turn).display_name}</strong> ihale düşünüyor…
+            <div className="glass rounded-2xl px-4 py-2.5 text-xs font-medium text-white/90 text-center space-y-1">
+              <p>
+                <strong>{playerBySeat(state.turn).display_name}</strong> ihale düşünüyor…
+              </p>
+              {staySeat !== null && (state.high || 0) === 0 && (
+                <p className="text-[11px] text-emerald-200/90">
+                  Herkes pas derse {forcedMinBid(n)}’den{' '}
+                  <strong>
+                    {staySeat === viewSeat
+                      ? 'Sana'
+                      : playerBySeat(staySeat).display_name}
+                  </strong>{' '}
+                  alır
+                </p>
+              )}
             </div>
           ))}
 
@@ -681,7 +762,11 @@ export function GameTable({
         {state?.phase === 'trump' &&
           (state.bidder === viewSeat ? (
             <div className="glass-strong rounded-2xl p-4 text-center w-[90%] max-w-sm z-30 shadow-2xl">
-              <p className="font-serif text-base mb-1">Kozu Seç ({state.high} İhale)</p>
+              <p className="font-serif text-base mb-1">
+                {state.stayedByAllPass
+                  ? `İhale ${state.high}'den Sana Kaldı — Kozu Seç`
+                  : `Kozu Seç (${state.high} İhale)`}
+              </p>
               <p className="text-xs text-white/65 mb-3">
                 {n === 3
                   ? 'Yerdeki 4 kapalı kartı görmeden önce kozu belirle.'

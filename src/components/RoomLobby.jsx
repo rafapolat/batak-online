@@ -9,6 +9,7 @@ import {
   Crown,
   Pencil,
   Play,
+  RotateCcw,
   Share2,
   UserPlus,
   X,
@@ -161,9 +162,12 @@ export function RoomLobby({
         </p>
       </div>
 
-      {/* MASA OTURMA VE DÖNÜŞ SIRASI ÖNİZLEMESİ */}
+      {/* MASA OTURMA VE SAAT YÖNÜ TERSİ (SAĞDAN) DÖNÜŞ SIRASI ÖNİZLEMESİ */}
       <div className="glass rounded-xl px-3 py-2 mb-3 flex items-center justify-between text-[11px] text-white/75">
-        <span className="text-white/55 font-medium shrink-0 mr-2">Dönüş Sırası:</span>
+        <span className="text-emerald-200 font-semibold shrink-0 mr-2 flex items-center gap-1">
+          <RotateCcw className="w-3 h-3" />
+          Sağdan Döner:
+        </span>
         <div className="flex items-center gap-1 overflow-x-auto">
           {Array.from({ length: mode }, (_, idx) => {
             const sp = seatPlayer(idx);
@@ -251,11 +255,25 @@ export function RoomLobby({
                       )}
                     </p>
                     <p className="text-xs text-white/60 truncate">
-                      {p.is_bot
-                        ? 'Akıllı Bot'
-                        : seatIsHost
-                          ? 'Masa Kurucusu'
-                          : 'Hazır'}
+                      {(() => {
+                        const rel =
+                          mySeat !== null && mySeat !== undefined
+                            ? (seat - mySeat + mode) % mode
+                            : 0;
+                        const relLabel =
+                          rel === 1
+                            ? 'Sağında (Senden Sonra)'
+                            : mode === 3 && rel === 2
+                              ? 'Solunda (Senden Önce)'
+                              : mode === 4 && rel === 2
+                                ? 'Karşında'
+                                : mode === 4 && rel === 3
+                                  ? 'Solunda (Senden Önce)'
+                                  : seat === 0
+                                    ? 'İlk El 7/5 Adayı'
+                                    : 'Koltuğun';
+                        return `${p.is_bot ? 'Bot' : seatIsHost ? 'Kurucu' : 'Hazır'} • ${relLabel}`;
+                      })()}
                     </p>
                   </div>
                 </div>

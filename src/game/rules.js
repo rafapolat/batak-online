@@ -116,7 +116,17 @@ export function dealRound({
     sortHand(d.slice(i * k, (i + 1) * k))
   );
   const kitty = n === 3 ? d.slice(n * k, n * k + 4) : [];
-  const bidStarter = starter !== null ? starter : (round + redealCount) % n;
+  const stayRuleOn = mergedSettings.forceLastBidderMin !== false;
+  // Her el "ihale kalacak kişi" (7/5 adayı) bir sağdaki koltuğa (+1, saat yönünün tersine) kayar;
+  // el bozulup aynı el yeniden dağıtılırsa (redealCount > 0) round değişmediği için aynı kişide kalır!
+  const staySeat = stayRuleOn ? round % n : null;
+  // Konuşma, ihale kalacak kişinin hemen sağındaki oyuncudan başlar ve saat yönünün tersine döner
+  const bidStarter =
+    starter !== null
+      ? starter
+      : stayRuleOn
+        ? (staySeat + 1) % n
+        : (round + redealCount) % n;
   const noFaceSeats = findNoFaceSeats(hands);
   const hasNoFace = noFaceSeats.length > 0;
 
@@ -129,6 +139,8 @@ export function dealRound({
     settings: mergedSettings,
     history,
     phase: hasNoFace ? 'no_face_check' : 'bid',
+    staySeat,
+    stayedByAllPass: false,
     bidStarter,
     noFaceSeats,
     turn: hasNoFace ? noFaceSeats[0] : bidStarter,
@@ -367,26 +379,8 @@ export function applyAction(state, action) {
         const passed = [...state.passed, p];
         const bids = { ...state.bids, [p]: 'Pas' };
 
-        // Herkes pas geçtiyse (kimse 8+ ile ihaleye girmediyse):
+        // Herkes pas geçtiyse (yalnızca forceLastBidderMin kapalıyken buraya ulaşılır -> yeniden dağıt)
         if (passed.length === state.n) {
-          // Varsayılan Gömmeli Kuralı: Son kalan kişiye 7'den (4'lüde 5'ten) kalır!
-          if (state.settings?.forceLastBidderMin !== false) {
-            const stayVal = forcedMinBid(state.n);
-            return {
-              ok: true,
-              state: {
-                ...state,
-                passed,
-                bids: { ...state.bids, [p]: stayVal },
-                high: stayVal,
-                bidder: p,
-                turn: p,
-                phase: 'trump',
-              },
-            };
-          }
-
-          // Oda ayarında "7'den kalsın" özel olarak kapatıldıysa el yeniden dağıtılır
           const redealt = dealRound({
             n: state.n,
             round: state.round,
@@ -402,7 +396,7 @@ export function applyAction(state, action) {
 
         // n - 1 kişi pas geçtiyse:
         if (passed.length === state.n - 1) {
-          // Birisi zaten 8+ ile ihaleye girmişse, diğer herkes pas dediği için ihale onda kalır
+          // 1) Birisi zaten 8+ (4'lüde 5+) ile ihaleye girmişse ihale o oyuncuda kalır
           if (state.high > 0 && state.bidder !== null) {
             return {
               ok: true,
@@ -411,16 +405,36 @@ export function applyAction(state, action) {
                 passed,
                 bids,
                 turn: state.bidder,
+                stayedByAllPass: false,
                 phase: 'trump',
               },
             };
           }
 
-          // Henüz kimse ihaleye girmediyse sıra son kişiye geçer (ister Pas deyip 7'den alır, ister 8+ söyler)
+          // 2) Kimse 8+ ile ihaleye girmediyse:
           const lastPlayer = Array.from({ length: state.n }, (_, i) => i).find(
             (i) => !passed.includes(i)
           );
 
+          // Varsayılan Gömmeli/İhaleli Kuralı: İhale otomatik olarak 7'den (4'lüde 5'ten) kalacak kişiye (staySeat) kalır!
+          if (state.settings?.forceLastBidderMin !== false) {
+            const stayVal = forcedMinBid(state.n);
+            return {
+              ok: true,
+              state: {
+                ...state,
+                passed,
+                bids: { ...bids, [lastPlayer]: stayVal },
+                high: stayVal,
+                bidder: lastPlayer,
+                turn: lastPlayer,
+                stayedByAllPass: true,
+                phase: 'trump',
+              },
+            };
+          }
+
+          // Kalma kuralı ayarlardan kapatıldıysa son kişiye de konuşma sırası verilir
           return {
             ok: true,
             state: {
@@ -689,6 +703,8 @@ export function maskStateForSeat(state, mySeat, options = {}) {
     completedRoundsCount: state.history?.length || 0,
     ...(showHistory ? { history: state.history } : {}),
     phase: state.phase,
+    staySeat: state.staySeat ?? null,
+    stayedByAllPass: Boolean(state.stayedByAllPass),
     turn: state.turn,
     passed: state.passed,
     bids: state.bids,
