@@ -618,13 +618,13 @@ begin
 
   v_has_no_face := coalesce(array_length(v_no_face, 1), 0) > 0;
   v_force_last := coalesce((p_settings->>'forceLastBidderMin')::boolean, true);
-  -- Her el "ihale kalacak kişi" (7/5 adayı) bir sağdaki koltuğa (+1, saat yönünün tersine) kayar;
-  -- el bozulursa (redeal) round değişmediği için kalacak kişi kaymaz!
+  -- Her el "herkes pas derse ihalenin 7/5'ten kalacağı kişi" bir sağdaki koltuğa (+1, saat yönünün tersine) kayar.
+  -- İlk söz hakkı da doğrudan bu kişidedir! Pas derse söz hakkı biter; herkes Pas derse ihale 7/5'ten onda kalır.
   v_stay_seat := case when v_force_last then (p_round % p_mode) else null end;
   v_bid_starter := coalesce(
     p_starter,
     case
-      when v_force_last then ((v_stay_seat + 1) % p_mode)
+      when v_force_last then v_stay_seat
       else ((p_round + p_redeal_count) % p_mode)
     end
   );
@@ -1573,8 +1573,30 @@ begin
     v_passed := array_append(v_passed, p_seat);
     v_bids := jsonb_set(v_bids, array[p_seat::text], '"Pas"'::jsonb);
 
-    -- Herkes pas geçtiyse (yalnızca forceLastBidderMin kapalıyken buraya ulaşılır -> yeniden dağıt)
+    -- Herkes (n oyuncunun tamamı) pas geçtiyse:
     if array_length(v_passed, 1) = v_n then
+      v_force_last := coalesce((v_room.settings->>'forceLastBidderMin')::boolean, true);
+      if v_force_last then
+        -- Varsayılan kural: Kimse 8+ (4'lüde 5+) demediği için ihale ilk söz sahibi olan staySeat'e 7/5'ten kalır!
+        v_last_seat := coalesce(
+          case when v_st->'staySeat' = 'null'::jsonb or v_st->>'staySeat' is null then null else (v_st->>'staySeat')::int end,
+          ((v_st->>'round')::int % v_n)
+        );
+        v_bids := jsonb_set(v_bids, array[v_last_seat::text], to_jsonb(case when v_n = 3 then 7 else 5 end));
+        v_st := v_st || jsonb_build_object(
+          'passed', to_jsonb(v_passed),
+          'bids', v_bids,
+          'high', case when v_n = 3 then 7 else 5 end,
+          'bidder', v_last_seat,
+          'turn', v_last_seat,
+          'stayedByAllPass', true,
+          'phase', 'trump'
+        );
+        update public.rooms set public_state = v_st, version = version + 1 where id = p_room_id;
+        return;
+      end if;
+
+      -- Kalma kuralı ayarlardan özel olarak kapatıldıysa el yeniden dağıtılır
       select * into v_secrets from public.room_secrets where room_id = p_room_id;
       perform public.batak_deal_into_room(
         p_room_id,
@@ -1592,7 +1614,7 @@ begin
 
     -- n - 1 kişi pas geçtiyse:
     if array_length(v_passed, 1) = v_n - 1 then
-      -- 1) Birisi zaten 8+ (4'lüde 5+) ile ihaleye girmişse ihale onda kalır
+      -- 1) Birisi zaten 8+ (4'lüde 5+) ile ihaleye girmişse diğer herkes pas dediği için ihale onda kalır
       if v_high > 0 and v_bidder is not null then
         v_st := v_st || jsonb_build_object(
           'passed', to_jsonb(v_passed),
@@ -1605,32 +1627,17 @@ begin
         return;
       end if;
 
-      -- 2) Kimse 8+ ile ihaleye girmediyse:
+      -- 2) Henüz kimse ihaleye girmediyse henüz konuşmamış son oyuncuya söz hakkı verilir
       select s into v_last_seat
       from generate_series(0, v_n - 1) s
       where not (s = any(v_passed))
       limit 1;
 
-      v_force_last := coalesce((v_room.settings->>'forceLastBidderMin')::boolean, true);
-      if v_force_last then
-        -- Varsayılan kural: İhale otomatik olarak 7'den (4'lüde 5'ten) kalacak kişiye (staySeat) kalır ve koz seçimine geçilir!
-        v_bids := jsonb_set(v_bids, array[v_last_seat::text], to_jsonb(case when v_n = 3 then 7 else 5 end));
-        v_st := v_st || jsonb_build_object(
-          'passed', to_jsonb(v_passed),
-          'bids', v_bids,
-          'high', case when v_n = 3 then 7 else 5 end,
-          'bidder', v_last_seat,
-          'turn', v_last_seat,
-          'stayedByAllPass', true,
-          'phase', 'trump'
-        );
-      else
-        v_st := v_st || jsonb_build_object(
-          'passed', to_jsonb(v_passed),
-          'bids', v_bids,
-          'turn', v_last_seat
-        );
-      end if;
+      v_st := v_st || jsonb_build_object(
+        'passed', to_jsonb(v_passed),
+        'bids', v_bids,
+        'turn', v_last_seat
+      );
 
       update public.rooms set public_state = v_st, version = version + 1 where id = p_room_id;
       return;

@@ -695,16 +695,16 @@ export function GameTable({
                   <p className="font-serif text-base mb-0.5">
                     {state.high > 0
                       ? `En Yüksek İhale: ${state.high} (${playerBySeat(state.bidder).display_name})`
-                      : `İhaleye Gir (Min ${minBid(n)})`}
+                      : stayRuleOn && staySeat === viewSeat
+                        ? `İlk Söz Sende — İhaleye Gir (Min ${minBid(n)})`
+                        : `İhaleye Gir (Min ${minBid(n)})`}
                   </p>
                   <p className="text-xs text-white/65 mb-3">
-                    {state.high === 0 && stayRuleOn
-                      ? `Kimse ${minBid(n)}+ demezse ihale ${stayBidVal}'den ${stayOwnerName} kalır.`
-                      : state.high > 0 && staySeat === viewSeat
-                        ? 'İhaleyi yükseltebilir veya Pas diyerek bırakabilirsin.'
-                        : n === 3
-                          ? 'Girmek için en az 8 söylemelisin.'
-                          : 'İhaleyi alırsan kozu belirleyip ilk eli açacaksın.'}
+                    {state.high === 0 && stayRuleOn && staySeat === viewSeat
+                      ? `Pas dersen söz hakkın biter; ancak diğer herkes de pas derse ihale ${stayBidVal}'den sana kalır.`
+                      : state.high === 0 && stayRuleOn
+                        ? `Pas dersen söz hakkın biter. Herkes pas derse ihale ${stayBidVal}'den ${stayOwnerName} kalır.`
+                        : 'İhaleyi yükseltebilir veya Pas diyerek çekilebilirsin (Pas dersen tekrar söz gelmez).'}
                   </p>
                   <div className="grid grid-cols-5 gap-1.5">
                     {Array.from(

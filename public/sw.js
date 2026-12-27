@@ -1,4 +1,4 @@
-const CACHE_NAME = 'batak-pwa-v5';
+const CACHE_NAME = 'batak-pwa-v6';
 const PRECACHE = ['/', '/manifest.json', '/icon.svg', '/icon-192.svg', '/icon-512.svg'];
 
 self.addEventListener('install', (event) => {

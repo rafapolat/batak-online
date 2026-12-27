@@ -93,66 +93,79 @@ describe("Batak Kural Motoru (3'lü Gömmeli & 4'lü İhaleli)", () => {
     });
   });
 
-  describe('1. İhale, Saat Yönü Tersi Dönüş ve Kalacak Kişi (Gömmelide Giriş Min 8, Kalma 7)', () => {
-    it("3'lü Gömmeli'de ihale kalacak kişi (staySeat) baştan bellidir ve her el sağındakine (+1) kayar", () => {
+  describe('1. İhale, Saat Yönü Tersi Dönüş ve İlk Söz Sahibi Kalacak Kişi (Giriş Min 8, Kalma 7)', () => {
+    it("3'lü Gömmeli'de ihale kalacak kişi (staySeat) ilk söz sahibidir ve her el sağındakine (+1) kayar", () => {
       const r0 = dealRound({ n: 3, round: 0, deck: makeStandardTestDeck() });
       expect(r0.staySeat).toBe(0);
-      expect(r0.turn).toBe(1); // Kalacak kişinin sağındaki oyuncu konuşmaya başlar
+      expect(r0.turn).toBe(0); // İlk söz hakkı ihale kalacak kişidedir!
 
       const r1 = dealRound({ n: 3, round: 1, deck: makeStandardTestDeck() });
       expect(r1.staySeat).toBe(1);
-      expect(r1.turn).toBe(2);
+      expect(r1.turn).toBe(1);
 
       const r2 = dealRound({ n: 3, round: 2, deck: makeStandardTestDeck() });
       expect(r2.staySeat).toBe(2);
-      expect(r2.turn).toBe(0);
+      expect(r2.turn).toBe(2);
     });
 
     it("3'lü Gömmeli'de ihaleye girmek için min 8 söylenmelidir (7 söyleyerek girilemez)", () => {
       const g = dealRound({ n: 3, round: 0, deck: makeStandardTestDeck() });
       expect(g.phase).toBe('bid');
-      expect(g.turn).toBe(1);
+      expect(g.turn).toBe(0);
 
       // 7 ile kendi isteğinle ihale açılamaz
-      const bad7 = applyAction(g, { type: 'placeBid', p: 1, v: 7 });
+      const bad7 = applyAction(g, { type: 'placeBid', p: 0, v: 7 });
       expect(bad7.ok).toBe(false);
 
       // 8 ile ihale açılabilir
-      const ok8 = applyAction(g, { type: 'placeBid', p: 1, v: 8 });
+      const ok8 = applyAction(g, { type: 'placeBid', p: 0, v: 8 });
       expect(ok8.ok).toBe(true);
       expect(ok8.state.high).toBe(8);
     });
 
-    it("Diğer oyuncular pas derse ihale otomatik 7'den kalacak kişiye (staySeat) kalır; biri 8+ derse staySeat de konuşabilir", () => {
-      // El 1 (round: 0) -> Kalacak kişi: Koltuk 0, İlk konuşan: Koltuk 1, Sonra: Koltuk 2
-      let g = dealRound({ n: 3, round: 0, deck: makeStandardTestDeck() });
+    it("Kalacak kişi Pas dedikten sonra başkası 8 bile dese kalacak kişiye tekrar söz hakkı gelmez; herkes Pas derse 7'den ona kalır", () => {
+      // El 1 (round: 0) -> Kalacak kişi ve ilk söz sahibi: Koltuk 0
+      const g = dealRound({ n: 3, round: 0, deck: makeStandardTestDeck() });
       expect(g.staySeat).toBe(0);
-      expect(g.turn).toBe(1);
+      expect(g.turn).toBe(0);
 
-      // Senaryo A: Koltuk 1 Pas -> Koltuk 2 Pas -> Otomatik 7'den Koltuk 0'a kalır ve koz seçimine geçilir!
-      const afterP1Pass = applyAction(g, { type: 'placeBid', p: 1, v: 0 }).state;
-      expect(afterP1Pass.turn).toBe(2);
-
-      const stayRes = applyAction(afterP1Pass, { type: 'placeBid', p: 2, v: 0 });
+      // Senaryo A: Koltuk 0 Pas -> Koltuk 1 Pas -> Koltuk 2 Pas -> Herkes pas dediği için 7'den Koltuk 0'a kalır!
+      let gAllPass = applyAction(g, { type: 'placeBid', p: 0, v: 0 }).state;
+      expect(gAllPass.turn).toBe(1);
+      gAllPass = applyAction(gAllPass, { type: 'placeBid', p: 1, v: 0 }).state;
+      expect(gAllPass.phase).toBe('bid');
+      expect(gAllPass.turn).toBe(2); // 3. oyuncuya sorulur
+      const stayRes = applyAction(gAllPass, { type: 'placeBid', p: 2, v: 0 });
       expect(stayRes.ok).toBe(true);
       expect(stayRes.state.phase).toBe('trump');
-      expect(stayRes.state.bidder).toBe(0);
+      expect(stayRes.state.bidder).toBe(0); // İlk konuşan kalacak kişiye (Koltuk 0) 7'den kaldı!
       expect(stayRes.state.high).toBe(7);
       expect(stayRes.state.stayedByAllPass).toBe(true);
 
-      // Senaryo B: Koltuk 1 '8' diyerek girerse -> Koltuk 2 Pas -> Sıra Koltuk 0'a (staySeat) gelir, 9 diyebilir!
-      let g2 = applyAction(g, { type: 'placeBid', p: 1, v: 8 }).state;
-      expect(g2.turn).toBe(2);
-      g2 = applyAction(g2, { type: 'placeBid', p: 2, v: 0 }).state;
-      expect(g2.phase).toBe('bid');
-      expect(g2.turn).toBe(0); // staySeat savunma/yükseltme hakkını alır
-      g2 = applyAction(g2, { type: 'placeBid', p: 0, v: 9 }).state;
-      expect(g2.turn).toBe(1);
-      g2 = applyAction(g2, { type: 'placeBid', p: 1, v: 0 }).state;
-      expect(g2.phase).toBe('trump');
-      expect(g2.bidder).toBe(0);
-      expect(g2.high).toBe(9);
-      expect(g2.stayedByAllPass).toBe(false);
+      // Senaryo B: Koltuk 0 başta Pas dedi -> Koltuk 1 '8' dedi -> Koltuk 2 '9' dedi -> Sıra Koltuk 0'a DÖNMEZ, Koltuk 1'e döner!
+      let gNoReturn = applyAction(g, { type: 'placeBid', p: 0, v: 0 }).state;
+      gNoReturn = applyAction(gNoReturn, { type: 'placeBid', p: 1, v: 8 }).state;
+      expect(gNoReturn.turn).toBe(2);
+      gNoReturn = applyAction(gNoReturn, { type: 'placeBid', p: 2, v: 9 }).state;
+      expect(gNoReturn.turn).toBe(1); // Koltuk 0 pas dediği için atlandı!
+      // Koltuk 0 konuşmaya çalışırsa reddedilir
+      expect(applyAction(gNoReturn, { type: 'placeBid', p: 0, v: 10 }).ok).toBe(false);
+      // Koltuk 1 Pas derse ihale doğrudan Koltuk 2'de biter
+      gNoReturn = applyAction(gNoReturn, { type: 'placeBid', p: 1, v: 0 }).state;
+      expect(gNoReturn.phase).toBe('trump');
+      expect(gNoReturn.bidder).toBe(2);
+      expect(gNoReturn.high).toBe(9);
+
+      // Senaryo C: Koltuk 0 başta 8 ile GİRERSE -> Koltuk 1 '9' der -> Koltuk 2 Pas -> Koltuk 0 pas demediği için sırası gelince '10' diyebilir!
+      let gEntered = applyAction(g, { type: 'placeBid', p: 0, v: 8 }).state;
+      gEntered = applyAction(gEntered, { type: 'placeBid', p: 1, v: 9 }).state;
+      gEntered = applyAction(gEntered, { type: 'placeBid', p: 2, v: 0 }).state;
+      expect(gEntered.turn).toBe(0);
+      gEntered = applyAction(gEntered, { type: 'placeBid', p: 0, v: 10 }).state;
+      gEntered = applyAction(gEntered, { type: 'placeBid', p: 1, v: 0 }).state;
+      expect(gEntered.phase).toBe('trump');
+      expect(gEntered.bidder).toBe(0);
+      expect(gEntered.high).toBe(10);
     });
 
     it('Oda ayarında forceLastBidderMin özel olarak kapatılırsa herkes pas geçtiğinde el yeniden dağıtılır', () => {
@@ -181,9 +194,9 @@ describe("Batak Kural Motoru (3'lü Gömmeli & 4'lü İhaleli)", () => {
 
     it('Bir oyuncu 16 söylediğinde ihale anında o oyuncuda biter', () => {
       let g = dealRound({ n: 3, round: 0, deck: makeStandardTestDeck() });
-      g = applyAction(g, { type: 'placeBid', p: 1, v: 16 }).state;
+      g = applyAction(g, { type: 'placeBid', p: 0, v: 16 }).state;
       expect(g.phase).toBe('trump');
-      expect(g.bidder).toBe(1);
+      expect(g.bidder).toBe(0);
       expect(g.high).toBe(16);
     });
   });
@@ -227,12 +240,12 @@ describe("Batak Kural Motoru (3'lü Gömmeli & 4'lü İhaleli)", () => {
         p: 1,
         cancelHand: false,
       });
-      // round: 2 -> staySeat = 2, konuşma onun sağındaki Koltuk 0'dan başlar!
+      // round: 2 -> staySeat = 2 ve ilk söz hakkı da doğrudan Koltuk 2'dedir!
       expect(contRes.ok).toBe(true);
       expect(contRes.state.round).toBe(2);
       expect(contRes.state.staySeat).toBe(2);
       expect(contRes.state.phase).toBe('bid');
-      expect(contRes.state.turn).toBe(0);
+      expect(contRes.state.turn).toBe(2);
     });
 
     it('Botun elinde hiç harf yoksa bot otomatik olarak eli bozar', () => {
@@ -258,7 +271,8 @@ describe("Batak Kural Motoru (3'lü Gömmeli & 4'lü İhaleli)", () => {
       expect(g.hands[0]).toHaveLength(16);
       expect(g.kitty).toHaveLength(4);
 
-      // round: 0 -> staySeat = 0, ilk konuşan = 1; Koltuk 1 ve 2 pas geçince ihale 7'den Koltuk 0'a kalır!
+      // round: 0 -> staySeat = 0 (ilk söz sahibi); 0, 1 ve 2'nin üçü de pas geçince ihale 7'den Koltuk 0'a kalır!
+      g = applyAction(g, { type: 'placeBid', p: 0, v: 0 }).state;
       g = applyAction(g, { type: 'placeBid', p: 1, v: 0 }).state;
       g = applyAction(g, { type: 'placeBid', p: 2, v: 0 }).state;
       expect(g.phase).toBe('trump');

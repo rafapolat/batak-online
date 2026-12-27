@@ -117,15 +117,14 @@ export function dealRound({
   );
   const kitty = n === 3 ? d.slice(n * k, n * k + 4) : [];
   const stayRuleOn = mergedSettings.forceLastBidderMin !== false;
-  // Her el "ihale kalacak kişi" (7/5 adayı) bir sağdaki koltuğa (+1, saat yönünün tersine) kayar;
-  // el bozulup aynı el yeniden dağıtılırsa (redealCount > 0) round değişmediği için aynı kişide kalır!
+  // Her el "herkes pas derse ihalenin 7/5'ten kalacağı kişi" bir sağdaki koltuğa (+1, saat yönünün tersine) kayar.
+  // İlk söz hakkı da doğrudan bu kişidedir! İster 8+ ile girer, ister Pas der (Pas derse söz hakkı biter; herkes Pas derse 7 onda kalır).
   const staySeat = stayRuleOn ? round % n : null;
-  // Konuşma, ihale kalacak kişinin hemen sağındaki oyuncudan başlar ve saat yönünün tersine döner
   const bidStarter =
     starter !== null
       ? starter
       : stayRuleOn
-        ? (staySeat + 1) % n
+        ? staySeat
         : (round + redealCount) % n;
   const noFaceSeats = findNoFaceSeats(hands);
   const hasNoFace = noFaceSeats.length > 0;
@@ -379,8 +378,31 @@ export function applyAction(state, action) {
         const passed = [...state.passed, p];
         const bids = { ...state.bids, [p]: 'Pas' };
 
-        // Herkes pas geçtiyse (yalnızca forceLastBidderMin kapalıyken buraya ulaşılır -> yeniden dağıt)
+        // Herkes (n kişinin tamamı) pas geçtiyse:
         if (passed.length === state.n) {
+          // Varsayılan Kural: Kimse ihaleye girmediği için ihale ilk söz sahibi olan staySeat'e 7'den (4'lüde 5'ten) kalır!
+          if (state.settings?.forceLastBidderMin !== false) {
+            const targetSeat =
+              state.staySeat !== null && state.staySeat !== undefined
+                ? state.staySeat
+                : state.round % state.n;
+            const stayVal = forcedMinBid(state.n);
+            return {
+              ok: true,
+              state: {
+                ...state,
+                passed,
+                bids: { ...bids, [targetSeat]: stayVal },
+                high: stayVal,
+                bidder: targetSeat,
+                turn: targetSeat,
+                stayedByAllPass: true,
+                phase: 'trump',
+              },
+            };
+          }
+
+          // Kalma kuralı ayarlardan özel olarak kapatıldıysa el yeniden dağıtılır
           const redealt = dealRound({
             n: state.n,
             round: state.round,
@@ -396,7 +418,7 @@ export function applyAction(state, action) {
 
         // n - 1 kişi pas geçtiyse:
         if (passed.length === state.n - 1) {
-          // 1) Birisi zaten 8+ (4'lüde 5+) ile ihaleye girmişse ihale o oyuncuda kalır
+          // 1) Birisi zaten 8+ (4'lüde 5+) ile ihaleye girmişse diğer herkes pas dediği için ihale o oyuncuda biter
           if (state.high > 0 && state.bidder !== null) {
             return {
               ok: true,
@@ -411,37 +433,18 @@ export function applyAction(state, action) {
             };
           }
 
-          // 2) Kimse 8+ ile ihaleye girmediyse:
-          const lastPlayer = Array.from({ length: state.n }, (_, i) => i).find(
+          // 2) Henüz kimse ihaleye girmediyse henüz konuşmamış olan son oyuncuya söz hakkı verilir
+          const lastSpeaker = Array.from({ length: state.n }, (_, i) => i).find(
             (i) => !passed.includes(i)
           );
 
-          // Varsayılan Gömmeli/İhaleli Kuralı: İhale otomatik olarak 7'den (4'lüde 5'ten) kalacak kişiye (staySeat) kalır!
-          if (state.settings?.forceLastBidderMin !== false) {
-            const stayVal = forcedMinBid(state.n);
-            return {
-              ok: true,
-              state: {
-                ...state,
-                passed,
-                bids: { ...bids, [lastPlayer]: stayVal },
-                high: stayVal,
-                bidder: lastPlayer,
-                turn: lastPlayer,
-                stayedByAllPass: true,
-                phase: 'trump',
-              },
-            };
-          }
-
-          // Kalma kuralı ayarlardan kapatıldıysa son kişiye de konuşma sırası verilir
           return {
             ok: true,
             state: {
               ...state,
               passed,
               bids,
-              turn: lastPlayer,
+              turn: lastSpeaker,
             },
           };
         }
