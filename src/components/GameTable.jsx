@@ -21,6 +21,7 @@ import {
   SUIT_NAMES,
   computeSinkCounts,
   computeTotals,
+  forcedMinBid,
   formatRank,
   isRedSuit,
   legalCards,
@@ -607,43 +608,69 @@ export function GameTable({
         {/* İHALE AŞAMASI */}
         {state?.phase === 'bid' &&
           (state.turn === viewSeat ? (
-            <div className="glass-strong rounded-2xl p-4 text-center w-[90%] max-w-sm z-30 shadow-2xl">
-              <p className="font-serif text-base mb-0.5">
-                {state.high > 0 ? `En Yüksek İhale: ${state.high}` : 'İhaleyi Aç'}
-              </p>
-              <p className="text-xs text-white/65 mb-3">
-                {n === 3
-                  ? 'Koz seçip 4 kart gömeceksin, ardından yerdeki 4 kartı alacaksın.'
-                  : 'İhaleyi alırsan kozu belirleyip ilk eli açacaksın.'}
-              </p>
-              <div className="grid grid-cols-5 gap-1.5">
-                {Array.from(
-                  {
-                    length:
-                      maxBid(n) - Math.max(minBid(n), (state.high || 0) + 1) + 1,
-                  },
-                  (_, idx) => Math.max(minBid(n), (state.high || 0) + 1) + idx
-                ).map((val) => (
+            (() => {
+              const stayRuleOn =
+                (room?.settings?.forceLastBidderMin ??
+                  state?.settings?.forceLastBidderMin) !== false;
+              const isLastStayingOnMe =
+                stayRuleOn &&
+                (state.high || 0) === 0 &&
+                (state.passed?.length || 0) === n - 1;
+              const stayBidVal = forcedMinBid(n);
+
+              return (
+                <div className="glass-strong rounded-2xl p-4 text-center w-[90%] max-w-sm z-30 shadow-2xl">
+                  <p className="font-serif text-base mb-0.5">
+                    {isLastStayingOnMe
+                      ? `Diğerleri Pas Geçti — İhale ${stayBidVal}'den Sana Kalıyor`
+                      : state.high > 0
+                        ? `En Yüksek İhale: ${state.high}`
+                        : `İhaleye Gir (Min ${minBid(n)})`}
+                  </p>
+                  <p className="text-xs text-white/65 mb-3">
+                    {isLastStayingOnMe
+                      ? `${stayBidVal}'den alıp koz seçebilir veya istersen ${minBid(n)}+ ile yükseltebilirsin.`
+                      : n === 3
+                        ? stayRuleOn
+                          ? 'Girmek için en az 8 söylemelisin (herkes pas derse son kişiye 7’den kalır).'
+                          : 'Girmek için en az 8 söylemelisin.'
+                        : 'İhaleyi alırsan kozu belirleyip ilk eli açacaksın.'}
+                  </p>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {Array.from(
+                      {
+                        length:
+                          maxBid(n) -
+                          Math.max(minBid(n), (state.high || 0) + 1) +
+                          1,
+                      },
+                      (_, idx) =>
+                        Math.max(minBid(n), (state.high || 0) + 1) + idx
+                    ).map((val) => (
+                      <button
+                        key={val}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => onPlaceBid?.(val)}
+                        className="glass rounded-xl py-2.5 font-bold text-sm hover:bg-white/15 active:scale-95"
+                      >
+                        {val}
+                      </button>
+                    ))}
+                  </div>
                   <button
-                    key={val}
                     type="button"
                     disabled={busy}
-                    onClick={() => onPlaceBid?.(val)}
-                    className="glass rounded-xl py-2.5 font-bold text-sm hover:bg-white/15 active:scale-95"
+                    onClick={() => onPlaceBid?.(0)}
+                    className="go rounded-xl w-full py-2.5 mt-2.5 text-sm"
                   >
-                    {val}
+                    {isLastStayingOnMe
+                      ? `${stayBidVal}'den Al & Koz Seç`
+                      : 'Pas Geç'}
                   </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => onPlaceBid?.(0)}
-                className="go rounded-xl w-full py-2.5 mt-2.5 text-sm"
-              >
-                Pas Geç
-              </button>
-            </div>
+                </div>
+              );
+            })()
           ) : (
             <div className="glass rounded-full px-4 py-2 text-xs font-medium text-white/90">
               <strong>{playerBySeat(state.turn).display_name}</strong> ihale düşünüyor…

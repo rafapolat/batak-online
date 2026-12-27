@@ -4,7 +4,7 @@ export const SUIT_NAMES = ['Maça', 'Kupa', 'Sinek', 'Karo'];
 export const RANK_LABELS = { 11: 'J', 12: 'Q', 13: 'K', 14: 'A' };
 
 export const DEFAULT_SETTINGS = {
-  forceLastBidderMin: false, // false: son kişiye zorla 7/5 yıkılmaz, Pas derse el yeniden dağıtılır
+  forceLastBidderMin: true, // true (varsayılan): herkes pas derse son kişiye 3'lüde 7'den (4'lüde 5'ten) kalır
   mustUndertrump: true, // true: yükseltemiyorsa bile koz atma zorunluluğu açık
 };
 
@@ -19,7 +19,10 @@ export const makeCard = (s, r) => ({ s, r, id: cardId(s, r) });
 export const sortHand = (hand) =>
   [...hand].sort((a, b) => a.s - b.s || b.r - a.r);
 
-export const minBid = (n) => (n === 3 ? 7 : 5);
+// İhalenin son kişiye kalma alt sınırı (3'lü Gömmeli'de 7, 4'lü İhaleli'de 5)
+export const forcedMinBid = (n) => (n === 3 ? 7 : 5);
+// İhaleye kendi isteğinle girme alt sınırı (3'lü Gömmeli'de min 8, 4'lü İhaleli'de min 5)
+export const minBid = (n) => (n === 3 ? 8 : 5);
 export const maxBid = (n) => (n === 3 ? 16 : 13);
 export const cardsPerPlayer = (n) => (n === 3 ? 16 : 13);
 
@@ -364,8 +367,26 @@ export function applyAction(state, action) {
         const passed = [...state.passed, p];
         const bids = { ...state.bids, [p]: 'Pas' };
 
-        // Herkes pas geçtiyse: El otomatik yeniden dağıtılır!
+        // Herkes pas geçtiyse (kimse 8+ ile ihaleye girmediyse):
         if (passed.length === state.n) {
+          // Varsayılan Gömmeli Kuralı: Son kalan kişiye 7'den (4'lüde 5'ten) kalır!
+          if (state.settings?.forceLastBidderMin !== false) {
+            const stayVal = forcedMinBid(state.n);
+            return {
+              ok: true,
+              state: {
+                ...state,
+                passed,
+                bids: { ...state.bids, [p]: stayVal },
+                high: stayVal,
+                bidder: p,
+                turn: p,
+                phase: 'trump',
+              },
+            };
+          }
+
+          // Oda ayarında "7'den kalsın" özel olarak kapatıldıysa el yeniden dağıtılır
           const redealt = dealRound({
             n: state.n,
             round: state.round,
@@ -381,6 +402,7 @@ export function applyAction(state, action) {
 
         // n - 1 kişi pas geçtiyse:
         if (passed.length === state.n - 1) {
+          // Birisi zaten 8+ ile ihaleye girmişse, diğer herkes pas dediği için ihale onda kalır
           if (state.high > 0 && state.bidder !== null) {
             return {
               ok: true,
@@ -394,24 +416,10 @@ export function applyAction(state, action) {
             };
           }
 
+          // Henüz kimse ihaleye girmediyse sıra son kişiye geçer (ister Pas deyip 7'den alır, ister 8+ söyler)
           const lastPlayer = Array.from({ length: state.n }, (_, i) => i).find(
             (i) => !passed.includes(i)
           );
-
-          if (state.settings?.forceLastBidderMin) {
-            return {
-              ok: true,
-              state: {
-                ...state,
-                passed,
-                bids,
-                high: minBid(state.n),
-                bidder: lastPlayer,
-                turn: lastPlayer,
-                phase: 'trump',
-              },
-            };
-          }
 
           return {
             ok: true,

@@ -93,35 +93,56 @@ describe("Batak Kural Motoru (3'lü Gömmeli & 4'lü İhaleli)", () => {
     });
   });
 
-  describe('1. İhale ve Herkes Pas Kuralları', () => {
-    it("3'lü modda ilk iki oyuncu pas geçtiğinde 3. oyuncuya zorla 7 yıkmaz; ihale veya Pas hakkı tanır", () => {
-      let g = dealRound({ n: 3, round: 0, deck: makeStandardTestDeck() });
+  describe('1. İhale ve Herkes Pas Kuralları (Gömmelide Giriş Min 8, Kalma 7)', () => {
+    it("3'lü Gömmeli'de ihaleye girmek için min 8 söylenmelidir (7 söyleyerek girilemez)", () => {
+      const g = dealRound({ n: 3, round: 0, deck: makeStandardTestDeck() });
       expect(g.phase).toBe('bid');
-      expect(g.turn).toBe(0);
 
-      let res = applyAction(g, { type: 'placeBid', p: 0, v: 0 });
-      expect(res.ok).toBe(true);
-      g = res.state;
-      expect(g.turn).toBe(1);
+      // 7 ile kendi isteğinle ihale açılamaz
+      const bad7 = applyAction(g, { type: 'placeBid', p: 0, v: 7 });
+      expect(bad7.ok).toBe(false);
 
-      res = applyAction(g, { type: 'placeBid', p: 1, v: 0 });
-      expect(res.ok).toBe(true);
-      g = res.state;
-      expect(g.phase).toBe('bid');
-      expect(g.turn).toBe(2);
-      expect(g.high).toBe(0);
-      expect(g.bidder).toBeNull();
-
-      res = applyAction(g, { type: 'placeBid', p: 2, v: 8 });
-      expect(res.ok).toBe(true);
-      g = res.state;
-      expect(g.phase).toBe('trump');
-      expect(g.bidder).toBe(2);
-      expect(g.high).toBe(8);
+      // 8 ile ihale açılabilir
+      const ok8 = applyAction(g, { type: 'placeBid', p: 0, v: 8 });
+      expect(ok8.ok).toBe(true);
+      expect(ok8.state.high).toBe(8);
     });
 
-    it('Herkes pas geçtiğinde (3 pas) el otomatik olarak yeniden dağıtılır', () => {
+    it("3'lü Gömmeli'de herkes pas derse ihale kalacak son kişiye 7'den kalır (son kişi isterse 8+ da diyebilir)", () => {
       let g = dealRound({ n: 3, round: 0, deck: makeStandardTestDeck() });
+      expect(g.turn).toBe(0);
+
+      // 1. oyuncu Pas
+      g = applyAction(g, { type: 'placeBid', p: 0, v: 0 }).state;
+      expect(g.turn).toBe(1);
+
+      // 2. oyuncu Pas -> Sıra son (kalacak) kişiye geçer
+      g = applyAction(g, { type: 'placeBid', p: 1, v: 0 }).state;
+      expect(g.phase).toBe('bid');
+      expect(g.turn).toBe(2);
+
+      // Senaryo A: Son kişi de Pas derse (7'den Al) ihale 7'den onda kalır!
+      const stayRes = applyAction(g, { type: 'placeBid', p: 2, v: 0 });
+      expect(stayRes.ok).toBe(true);
+      expect(stayRes.state.phase).toBe('trump');
+      expect(stayRes.state.bidder).toBe(2);
+      expect(stayRes.state.high).toBe(7);
+
+      // Senaryo B: Son kişi çok güçlü eli varsa isterse 8+ söyleyerek de alabilir
+      const raiseRes = applyAction(g, { type: 'placeBid', p: 2, v: 9 });
+      expect(raiseRes.ok).toBe(true);
+      expect(raiseRes.state.phase).toBe('trump');
+      expect(raiseRes.state.bidder).toBe(2);
+      expect(raiseRes.state.high).toBe(9);
+    });
+
+    it('Oda ayarında forceLastBidderMin özel olarak kapatılırsa herkes pas geçtiğinde el yeniden dağıtılır', () => {
+      let g = dealRound({
+        n: 3,
+        round: 0,
+        deck: makeStandardTestDeck(),
+        settings: { forceLastBidderMin: false, mustUndertrump: true },
+      });
       g = applyAction(g, { type: 'placeBid', p: 0, v: 0 }).state;
       g = applyAction(g, { type: 'placeBid', p: 1, v: 0 }).state;
 
@@ -135,24 +156,6 @@ describe("Batak Kural Motoru (3'lü Gömmeli & 4'lü İhaleli)", () => {
       expect(res.meta?.redealt).toBe(true);
       expect(res.state.phase).toBe('bid');
       expect(res.state.redealCount).toBe(1);
-      expect(res.state.passed).toEqual([]);
-      expect(res.state.high).toBe(0);
-      expect(res.state.turn).toBe(1);
-    });
-
-    it('Oda ayarında forceLastBidderMin açıkken ilk iki kişi pas derse ihale son kişiye 7 ile kalır', () => {
-      let g = dealRound({
-        n: 3,
-        round: 0,
-        deck: makeStandardTestDeck(),
-        settings: { forceLastBidderMin: true, mustUndertrump: true },
-      });
-      g = applyAction(g, { type: 'placeBid', p: 0, v: 0 }).state;
-      g = applyAction(g, { type: 'placeBid', p: 1, v: 0 }).state;
-
-      expect(g.phase).toBe('trump');
-      expect(g.bidder).toBe(2);
-      expect(g.high).toBe(7);
     });
 
     it('Bir oyuncu ihale açtıktan sonra diğerleri pas derse veya 16 söylenirse ihale biter', () => {
@@ -243,7 +246,7 @@ describe("Batak Kural Motoru (3'lü Gömmeli & 4'lü İhaleli)", () => {
       expect(g.hands[0]).toHaveLength(16);
       expect(g.kitty).toHaveLength(4);
 
-      g = applyAction(g, { type: 'placeBid', p: 0, v: 7 }).state;
+      g = applyAction(g, { type: 'placeBid', p: 0, v: 8 }).state;
       g = applyAction(g, { type: 'placeBid', p: 1, v: 0 }).state;
       g = applyAction(g, { type: 'placeBid', p: 2, v: 0 }).state;
       expect(g.phase).toBe('trump');

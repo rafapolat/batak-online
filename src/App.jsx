@@ -80,7 +80,7 @@ export default function App() {
   const [roundPreset, setRoundPreset] = useState('open');
   const [customRounds, setCustomRounds] = useState(7);
   const [showRuleOptions, setShowRuleOptions] = useState(false);
-  const [forceLastBidderMin, setForceLastBidderMin] = useState(false);
+  const [forceLastBidderMin, setForceLastBidderMin] = useState(true);
   const [mustUndertrump, setMustUndertrump] = useState(true);
 
   // Online oda durumu ve tek-uçuşlu (single-flight) ağ koruma referansları
@@ -1249,7 +1249,7 @@ export default function App() {
                   setupMode === 3 ? 'text-emerald-950/75' : 'text-white/55'
                 }`}
               >
-                16 kart • 4 gömme • Min 7
+                16 kart • 4 gömme • Giriş 8 (Kalma 7)
               </p>
             </button>
 
@@ -1332,10 +1332,10 @@ export default function App() {
               <label className="flex items-start justify-between gap-3 cursor-pointer">
                 <div>
                   <p className="font-semibold text-white/90">
-                    Son kişiye {setupMode === 3 ? '7' : '5'} ile kalsın
+                    Herkes pas derse son kişiye {setupMode === 3 ? '7’den' : '5’ten'} kalsın
                   </p>
                   <p className="text-[11px] text-white/55">
-                    Kapalıyken (varsayılan) son oyuncu da Pas diyebilir; herkes pas derse el yeniden dağıtılır.
+                    Açıkken (varsayılan) kimse {setupMode === 3 ? '8+' : '5+'} ile ihaleye girmezse kalacak kişiye {setupMode === 3 ? '7' : '5'} kalır.
                   </p>
                 </div>
                 <input

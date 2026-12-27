@@ -149,8 +149,10 @@ export function RoomLobby({
 
         <p className="text-[11px] text-white/55 mt-2.5">
           {room?.max_rounds ? `Hedef ${room.max_rounds} El` : 'Ucu Açık (Sonsuz El)'} •{' '}
-          {room?.settings?.forceLastBidderMin
-            ? `Son kişiye ${mode === 3 ? 7 : 5} ile kalır`
+          {room?.settings?.forceLastBidderMin !== false
+            ? mode === 3
+              ? "Giriş min 8 • Kalma 7"
+              : "Son kişiye 5'ten kalır"
             : 'Herkes pas derse yeniden dağıtılır'}{' '}
           •{' '}
           {room?.settings?.mustUndertrump !== false
